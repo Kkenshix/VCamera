@@ -24,3 +24,6 @@ GitHub Actions, VCAMERA_SIGNING isimli repo secret içinde saklanan kalıcı ana
 - Kamera ve galeri verileri cihazda işlenir; güncelleme kontrolü yalnızca GitHub'a bağlanır. Reklam/analitik SDK yoktur.
 - Yayınlanmış APK değiştirilmez; yeni güncellemelerde versionCode ve versionName artırılır ve yeni etiket kullanılır.
 - Kaynak kodun herkese açık olması tek başına açık kaynak lisansı anlamına gelmez; lisans seçimi repo sahibine aittir.
+
+## v1.6
+Kavisli sürüklenebilir zoom kadranı, fotoğraf kaydırma, ekran üstüne bindirilen kamera kontrolleri ve fiziksel ultra geniş lens keşfi. Üretici tarafından üçüncü taraf uygulamalara kapatılan lensler kullanılamayabilir.
