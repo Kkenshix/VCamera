@@ -161,7 +161,7 @@ public class MainActivity extends ComponentActivity {
                 }
             });
         });
-        if(first && Build.VERSION.SDK_INT>=33 && !granted(Manifest.permission.READ_MEDIA_VIDEO))askGallery();
+        if(first && !granted(Build.VERSION.SDK_INT>=33?Manifest.permission.READ_MEDIA_VIDEO:Manifest.permission.READ_EXTERNAL_STORAGE))askGallery();
     }
     void openPhoto(Uri u){++galleryGeneration;stopCamera();base(false);ImageView iv=new ImageView(this);iv.setScaleType(ImageView.ScaleType.FIT_CENTER);iv.setImageURI(u);root.addView(iv,new FrameLayout.LayoutParams(-1,-1));place(root,button("‹",()->showGallery(false)),Gravity.TOP|Gravity.LEFT,12,12);}
     void place(FrameLayout parent,View v,int gravity,int x,int y){FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(-2,-2,gravity);p.setMargins(dp(x),dp(y),dp(x),dp(y));parent.addView(v,p);}
@@ -175,7 +175,7 @@ public class MainActivity extends ComponentActivity {
         FrameLayout.LayoutParams ap=new FrameLayout.LayoutParams(dp(2),dp(2),Gravity.TOP|Gravity.LEFT);previewFrame.addView(aux,ap);aux.setAlpha(0.01f);
         previewFrame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)sizePreview();});
         ScaleGestureDetector pinch=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){@Override public boolean onScale(ScaleGestureDetector d){if(camera!=null){setZoom(zoom*d.getScaleFactor());}return true;}});
-        preview.setOnTouchListener((v,e)->{pinch.onTouchEvent(e);if(e.getAction()==MotionEvent.ACTION_UP&&!pinch.isInProgress()&&minimal&&!busy){/* long press or double tap restores UI */}return true;});
+        
         GestureDetector restore=new GestureDetector(this,new GestureDetector.SimpleOnGestureListener(){@Override public boolean onDown(MotionEvent e){return true;}@Override public boolean onDoubleTap(MotionEvent e){if(minimal){minimal=false;updateControls();return true;}return false;}});
         preview.setOnTouchListener((v,e)->{pinch.onTouchEvent(e);restore.onTouchEvent(e);return true;});
         indicator=text("",20);indicator.setTypeface(null,Typeface.BOLD);place(root,indicator,Gravity.TOP|Gravity.CENTER_HORIZONTAL,12,22);
@@ -223,7 +223,7 @@ public class MainActivity extends ComponentActivity {
                 disableTorchHardware();provider.unbindAll();camera=null;torchCamera=null;concurrent=false;
                 CameraSelector selector=front?CameraSelector.DEFAULT_FRONT_CAMERA:CameraSelector.DEFAULT_BACK_CAMERA;
                 UseCaseGroup group=makeGroup();
-                if(front&&desiredTorch&&supportsConcurrent()){
+                if(front&&supportsConcurrent()){
                     try{bindConcurrent(group); }catch(Exception e){provider.unbindAll();camera=null;torchCamera=null;concurrent=false;group=makeGroup();}
                 }
                 if(camera==null)camera=provider.bindToLifecycle(this,selector,group);
@@ -283,7 +283,7 @@ public class MainActivity extends ComponentActivity {
         }
     }
     void disableTorchHardware(){
-        try{if(torchCamera!=null)torchCamera.getCameraControl().enableTorch(false);else if(camera!=null&&!front)camera.getCameraControl().enableTorch(false);}catch(Exception ignored){}
+        try{if(torchCamera!=null)torchCamera.getCameraControl().enableTorch(false);else if(camera!=null&&camera.getCameraInfo().hasFlashUnit())camera.getCameraControl().enableTorch(false);}catch(Exception ignored){}
         try{if(ledId!=null)manager.setTorchMode(ledId,false);}catch(Exception ignored){}
         torch=false;refreshFlash();
     }
@@ -412,6 +412,6 @@ public class MainActivity extends ComponentActivity {
         }catch(Exception e){exporting=false;dialog.dismiss();toast("Dışa aktarma başlatılamadı: "+e.getMessage());}
     }
     @Override public void onBackPressed(){if(exporting)return;if(cameraScreen&&locked()){capture();return;}if(cameraScreen||player!=null){showGallery(false);return;}super.onBackPressed();}
-    @Override protected void onStop(){super.onStop();if(cameraScreen){desiredTorch=false;disableTorchHardware();if(recording!=null){recording.stop();recording=null;finalizing=true;}counting=false;++countdownToken;updateControls();}if(player!=null)player.pause();}
+    @Override protected void onStop(){super.onStop();if(cameraScreen){desiredTorch=false;disableTorchHardware();if(recording!=null){finalizing=true;recording.stop();recording=null;}counting=false;++countdownToken;updateControls();}if(player!=null)player.pause();}
     @Override protected void onDestroy(){stopCamera();stopPlayer();if(transformer!=null)transformer.cancel();try{manager.unregisterTorchCallback(torchCallback);}catch(Exception ignored){}io.shutdown();super.onDestroy();}
 }
