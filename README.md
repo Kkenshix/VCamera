@@ -4,6 +4,7 @@ Reklamsız, internetsiz Android kamera ve video düzenleyici. Android 10+.
 
 - Açılışta arka kamera; Galeri düğmesinden medya ve video düzenleyici.
 - Animasyonlu menüler, ekran geçişleri, çekim kontrolleri ve geçici yakınlaştırma göstergesi (1.0× için 1 saniye, diğer değerler için 3 saniye).
+- Ultra geniş lens: CameraX doğal minimum zoom veya erişilebilir ayrı arka lens. Gerçek donanım oranı gösterilir; 0.5x zorlanmaz. Ayrı lens geçişi kayıt öncesinde yapılır.
 - Ön/arka kamera, sürekli LED kontrolü, fotoğraf/video, geri sayım, yakınlaştırma.
 - Kayıt oranı: 9:16, 1:1, 16:9, 3:4, 4:3, 4:5, 2:3, 21:9 ve tam ekran. CameraX viewport ile çıktı kırpma.
 - 720p / 1080p / 4K, FPS ve sabitleme tercihleri (donanım desteğine bağlı).
@@ -15,4 +16,4 @@ Arka kamera için CameraControl.enableTorch kullanılır. Ön kamera varsayılan
 
 ## Derleme
 JDK 17, Gradle 8.11.1, Android SDK 36. `gradle :app:assembleDebug`.
-GitHub Actions başarılı olursa v1.2 release'e yüklenebilir debug-imzalı APK ekler. Debug anahtarı CI makinesinde üretildiği için farklı derlemeler arasında yükseltme imzası değişebilir. Kaynak lisansı ayrıca belirlenmelidir.
+GitHub Actions başarılı olursa v1.3 release'e yüklenebilir debug-imzalı APK ekler. Debug anahtarı CI makinesinde üretildiği için farklı derlemeler arasında yükseltme imzası değişebilir. Kaynak lisansı ayrıca belirlenmelidir.
