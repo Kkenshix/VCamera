@@ -26,18 +26,32 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
-      - run: gradle --no-daemon :app:assembleDebug
-      - run: cp app/build/outputs/apk/debug/app-debug.apk VCamera-v1.3.apk
+      - run: gradle --no-daemon :app:assembleRelease
+      - name: Sign with permanent release key
+        env:
+          SIGNING_SECRET: ${{ secrets.VCAMERA_SIGNING }}
+        run: |
+          if [ -z "$SIGNING_SECRET" ]; then echo "::error::Set VCamERA_SIGNING repository secret (VCAMERA_SIGNING) before publishing."; exit 1; fi
+          python3 - <<'PY'
+          import os, json, base64
+          s=json.loads(os.environ['SIGNING_SECRET'])
+          with open(os.path.join(os.environ['RUNNER_TEMP'],'vcamera.p12'),'wb') as f: f.write(base64.b64decode(s['keystore']))
+          with open(os.environ['GITHUB_ENV'],'a') as f: f.write('VCAMERA_KS_PASSWORD='+s['password']+'\n')
+          print('::add-mask::'+s['password'])
+          PY
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$RUNNER_TEMP/vcamera.p12" --ks-key-alias vcamera --ks-pass env:VCAMERA_KS_PASSWORD --key-pass env:VCAMERA_KS_PASSWORD --out VCamera-v1.4.apk app/build/outputs/apk/release/app-release-unsigned.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose VCamera-v1.4.apk
+          rm -f "$RUNNER_TEMP/vcamera.p12"
       - uses: actions/upload-artifact@v4
         with:
-          name: VCamera-v1.3
-          path: VCamera-v1.3.apk
-      - name: Publish v1.3
+          name: VCamera-v1.4
+          path: VCamera-v1.4.apk
+      - name: Publish v1.4
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v1.3 >/dev/null 2>&1; then
-            gh release upload v1.3 VCamera-v1.3.apk --clobber
+          if gh release view v1.4 >/dev/null 2>&1; then
+            gh release upload v1.4 VCamera-v1.4.apk --clobber
           else
-            gh release create v1.3 VCamera-v1.3.apk --target "$GITHUB_SHA" --title "VCamera v1.3" --notes "Camera layout refresh, real ultra-wide lens discovery, animated zoom and controls. Debug-signed APK. Device testing required."
+            gh release create v1.4 VCamera-v1.4.apk --target "$GITHUB_SHA" --title "VCamera v1.4" --notes "New camera layout, ultra-wide detection, animated zoom and in-app GitHub updates. Permanently signed release. Android installation confirmation required."
           fi
