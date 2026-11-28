@@ -27,17 +27,17 @@ jobs:
         with:
           gradle-version: '8.11.1'
       - run: gradle --no-daemon :app:assembleDebug
-      - run: cp app/build/outputs/apk/debug/app-debug.apk VCamera-v1.1.apk
+      - run: cp app/build/outputs/apk/debug/app-debug.apk VCamera-v1.2.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: VCamera-v1.1
-          path: VCamera-v1.1.apk
-      - name: Publish v1.1
+          name: VCamera-v1.2
+          path: VCamera-v1.2.apk
+      - name: Publish v1.2
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v1.1 >/dev/null 2>&1; then
-            gh release upload v1.1 VCamera-v1.1.apk --clobber
+          if gh release view v1.2 >/dev/null 2>&1; then
+            gh release upload v1.2 VCamera-v1.2.apk --clobber
           else
-            gh release create v1.1 VCamera-v1.1.apk --target "$GITHUB_SHA" --title "VCamera v1.1" --notes "Starts on rear camera. High-resolution preview and photo capture; optional concurrent flash mode. Debug-signed APK. Device testing required."
+            gh release create v1.2 VCamera-v1.2.apk --target "$GITHUB_SHA" --title "VCamera v1.2" --notes "Temporary zoom indicator, animated controls and dialogs, rear camera launch and high resolution preview. Debug-signed APK. Device testing required."
           fi
