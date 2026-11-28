@@ -1,6 +1,6 @@
 # VCamera
 
-Reklamsız, internetsiz Android kamera ve video düzenleyici. Android 10+.
+Reklamsız, çevrimdışı çekim yapabilen Android kamera ve video düzenleyici. Android 10+.
 
 - Açılışta arka kamera; Galeri düğmesinden medya ve video düzenleyici.
 - Animasyonlu menüler, ekran geçişleri, çekim kontrolleri ve geçici yakınlaştırma göstergesi (1.0× için 1 saniye, diğer değerler için 3 saniye).

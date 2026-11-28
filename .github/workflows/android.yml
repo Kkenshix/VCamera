@@ -33,15 +33,19 @@ jobs:
         run: |
           if [ -z "$SIGNING_SECRET" ]; then echo "::error::Set VCamERA_SIGNING repository secret (VCAMERA_SIGNING) before publishing."; exit 1; fi
           python3 - <<'PY'
-          import os, json, base64
+          import os, json, base64, subprocess
           s=json.loads(os.environ['SIGNING_SECRET'])
           with open(os.path.join(os.environ['RUNNER_TEMP'],'vcamera.p12'),'wb') as f: f.write(base64.b64decode(s['keystore']))
-          with open(os.environ['GITHUB_ENV'],'a') as f: f.write('VCAMERA_KS_PASSWORD='+s['password']+'\n')
+          os.environ['VCAMERA_KS_PASSWORD']=s['password']
           print('::add-mask::'+s['password'])
+          signer=os.path.join(os.environ['ANDROID_HOME'],'build-tools','35.0.0','apksigner')
+          key=os.path.join(os.environ['RUNNER_TEMP'],'vcamera.p12')
+          try:
+              subprocess.run([signer,'sign','--ks',key,'--ks-key-alias','vcamera','--ks-pass','env:VCAMERA_KS_PASSWORD','--key-pass','env:VCAMERA_KS_PASSWORD','--out','VCamera-v1.4.apk','app/build/outputs/apk/release/app-release-unsigned.apk'],check=True)
+              subprocess.run([signer,'verify','--verbose','VCamera-v1.4.apk'],check=True)
+          finally:
+              os.remove(key)
           PY
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$RUNNER_TEMP/vcamera.p12" --ks-key-alias vcamera --ks-pass env:VCAMERA_KS_PASSWORD --key-pass env:VCAMERA_KS_PASSWORD --out VCamera-v1.4.apk app/build/outputs/apk/release/app-release-unsigned.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose VCamera-v1.4.apk
-          rm -f "$RUNNER_TEMP/vcamera.p12"
       - uses: actions/upload-artifact@v4
         with:
           name: VCamera-v1.4

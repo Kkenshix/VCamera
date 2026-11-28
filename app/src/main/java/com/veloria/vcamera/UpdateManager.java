@@ -54,7 +54,7 @@ final class UpdateManager {
         if(closed||downloading)return;downloading=true;toast("Güncelleme indiriliyor…");
         worker.execute(()->{String error=null;try{
             File dir=apk.getParentFile();if(!dir.exists()&&!dir.mkdirs())throw new IOException("cache");
-            File tmp=new File(dir,"download.part");HttpURLConnection c=connection(url);
+            File tmp=new File(dir,"download.tmp.apk");HttpURLConnection c=connection(url);
             MessageDigest sha=MessageDigest.getInstance("SHA-256");
             try(InputStream in=c.getInputStream();FileOutputStream out=new FileOutputStream(tmp)){byte[] b=new byte[65536];int n;long total=0;while((n=in.read(b))!=-1){total+=n;if(total>200L*1024*1024)throw new IOException("APK too large");out.write(b,0,n);sha.update(b,0,n);}}finally{c.disconnect();}
             if(digest!=null&&digest.startsWith("sha256:")){StringBuilder hex=new StringBuilder();for(byte b:sha.digest())hex.append(String.format(java.util.Locale.US,"%02x",b&255));if(!digest.substring(7).equalsIgnoreCase(hex.toString()))throw new IOException("checksum mismatch");}
