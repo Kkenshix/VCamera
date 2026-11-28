@@ -27,3 +27,6 @@ GitHub Actions, VCAMERA_SIGNING isimli repo secret içinde saklanan kalıcı ana
 
 ## v1.6
 Kavisli sürüklenebilir zoom kadranı, fotoğraf kaydırma, ekran üstüne bindirilen kamera kontrolleri ve fiziksel ultra geniş lens keşfi. Üretici tarafından üçüncü taraf uygulamalara kapatılan lensler kullanılamayabilir.
+
+## v1.7
+Kadran hareketi, simetrik kontrol yerleşimi, kamera geçiş animasyonu ve lens uyumluluğu ekranı. Galeride fotoğraf yükleme ayrı iş parçacığında yapılır.

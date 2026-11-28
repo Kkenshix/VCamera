@@ -40,13 +40,14 @@ public class MainActivity extends ComponentActivity {
     final int BLACK=Color.BLACK, WHITE=Color.WHITE, GRAY=0xff202020;
     final Handler handler=new Handler(Looper.getMainLooper());
     final ExecutorService io=Executors.newSingleThreadExecutor();
+    final ExecutorService photoIo=Executors.newFixedThreadPool(2);
     Executor main;
     FrameLayout root, previewFrame;
     LinearLayout controls, tools, modes;
     TextView shutter, flash, indicator, zoomLabel, zoomHud, menu, flip, galleryButton, photoMode, videoMode, wideButton, normalButton, teleButton;
     LinearLayout topBar, lensBar;
     CameraInfo wideInfo; String widePhysicalId; float wideBase=1f, pendingZoom=1f, mainMin=1f, mainMax=8f; boolean wideFailed=false;
-    ZoomDial zoomDial; final Runnable hideDial=()->dismissDial();
+    ZoomDial zoomDial; boolean dialOpening=false; final Runnable hideDial=()->dismissDial();
     List<Media> galleryItems=new ArrayList<>(); int photoIndex=-1; FrameLayout photoStage; ImageView photoImage; TextView photoCount; boolean photoMoving=false; boolean wideActive=false, preserveZoom=false;
     ValueAnimator zoomAnimator; boolean hudAnimatingIn=false;
     final Map<View,Boolean> visibilityTargets=new WeakHashMap<>();
@@ -72,7 +73,7 @@ public class MainActivity extends ComponentActivity {
     UpdateManager updater;
     Transformer transformer;
     File exportFile;
-    long galleryGeneration=0;
+    volatile long galleryGeneration=0;
     ActivityResultLauncher<String[]> cameraPermission, galleryPermission;
     ActivityResultLauncher<String[]> pickVideo;
     ActivityResultLauncher<String> micPermission;
@@ -238,7 +239,7 @@ public class MainActivity extends ComponentActivity {
                     ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.CENTER_CROP);tile.addView(image,new FrameLayout.LayoutParams(-1,-1));
                     TextView tag=text(m.video?"▶":"▧",18);tag.setBackground(bg(0xaa000000,12));FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(dp(32),dp(32),Gravity.BOTTOM|Gravity.RIGHT);tile.addView(tag,tp);
                     tile.setContentDescription(m.name);pressMotion(tile);tile.setOnClickListener(v->{if(m.video)openEditor(m.uri);else openPhoto(m.uri);});
-                    io.execute(()->{try{android.graphics.Bitmap bitmap=getContentResolver().loadThumbnail(m.uri,new Size(320,320),null);main.execute(()->{if(gen==galleryGeneration)image.setImageBitmap(bitmap);});}catch(Exception ignored){}});
+                    io.execute(()->{if(gen!=galleryGeneration)return;try{android.graphics.Bitmap bitmap=getContentResolver().loadThumbnail(m.uri,new Size(320,320),null);main.execute(()->{if(gen==galleryGeneration)image.setImageBitmap(bitmap);});}catch(Exception ignored){}});
                 }
             });
         });
@@ -266,10 +267,10 @@ public class MainActivity extends ComponentActivity {
     }
     ImageView makePhoto(Uri uri){
         ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        io.execute(()->{try{android.graphics.Bitmap bm=android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(getContentResolver(),uri),(decoder,info,source)->{int w=info.getSize().getWidth(),h=info.getSize().getHeight();float scale=Math.min(1f,2048f/Math.max(w,h));decoder.setTargetSize(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)));});main.execute(()->{if(screen==2)image.setImageBitmap(bm);});}catch(Exception ignored){}});
+        photoIo.execute(()->{try{android.graphics.Bitmap bm=android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(getContentResolver(),uri),(decoder,info,source)->{int w=info.getSize().getWidth(),h=info.getSize().getHeight();float scale=Math.min(1f,2048f/Math.max(w,h));decoder.setTargetSize(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)));});main.execute(()->{if(screen==2)image.setImageBitmap(bm);});}catch(Exception ignored){}});
         return image;
     }
-    void updatePhotoCount(){if(photoCount!=null)photoCount.setText((photoIndex+1)+" / "+galleryItems.size());}
+    void updatePhotoCount(){if(photoCount!=null){int current=0,total=0;for(int i=0;i<galleryItems.size();i++){if(!galleryItems.get(i).video){total++;if(i<=photoIndex)current++;}}photoCount.setText(current+" / "+total);}}
     void slidePhoto(int direction){
         int next=photoIndex+direction;while(next>=0&&next<galleryItems.size()&&galleryItems.get(next).video)next+=direction;
         if(next<0||next>=galleryItems.size()){photoImage.animate().translationX(0).setDuration(200).start();return;}
@@ -304,10 +305,10 @@ public class MainActivity extends ComponentActivity {
         indicator=text("",20);indicator.setTypeface(null,Typeface.BOLD);place(root,indicator,Gravity.TOP|Gravity.CENTER_HORIZONTAL,12,22);
         controls=column();controls.setGravity(Gravity.CENTER);FrameLayout.LayoutParams cp=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);cp.setMargins(0,0,0,0);root.addView(controls,cp);controls.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(b-t!=ob-ot)layoutPreviewArea();});
         controls.setBackgroundColor(BLACK);controls.setPadding(dp(12),dp(2),dp(12),dp(12));
-        topBar=row();topBar.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);topBar.setBackgroundColor(BLACK);
+        topBar=row();topBar.setGravity(Gravity.CENTER_VERTICAL);topBar.setBackgroundColor(BLACK);
         FrameLayout.LayoutParams topParams=new FrameLayout.LayoutParams(-1,dp(48),Gravity.TOP);root.addView(topBar,topParams);topBar.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(b-t!=ob-ot)layoutPreviewArea();});
-        flash=iconButton("ϟ","Fiziksel flaş",this::toggleTorch);addTopIcon(flash);
-        TextView aspectButton=iconButton("▣","Çekim oranı",this::chooseRatio);addTopIcon(aspectButton);
+        flash=iconButton("ϟ","Fiziksel flaş",this::toggleTorch);addTopIcon(flash);topBar.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        TextView aspectButton=iconButton("▣","Çekim oranı",this::chooseRatio);addTopIcon(aspectButton);topBar.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         menu=iconButton("⋯","Kontrolleri genişlet",()->{expanded=!expanded;updateControls();});addTopIcon(menu);topBar.setPadding(dp(14),0,dp(14),0);
         lensBar=row();lensBar.setGravity(Gravity.CENTER);
         wideButton=iconButton("0.5×","Ultra geniş kamera",()->smoothZoom(widestZoom()));normalButton=iconButton("1×","Normal kamera",()->smoothZoom(1f));teleButton=iconButton("2×","2 kat yakınlaştır",()->smoothZoom(2f));
@@ -318,9 +319,9 @@ public class MainActivity extends ComponentActivity {
         LinearLayout.LayoutParams zp=new LinearLayout.LayoutParams(-2,dp(25));zp.gravity=Gravity.CENTER_HORIZONTAL;controls.addView(zoomHud,zp);
         zoomHud.setVisibility(View.GONE);zoomHud.setAlpha(0f);
         LinearLayout bottom=row();bottom.setGravity(Gravity.CENTER);
-        galleryButton=iconButton("▧","Galeri",()->{if(!locked())showGallery(true);});bottom.addView(galleryButton,new LinearLayout.LayoutParams(dp(48),dp(48)));loadGalleryThumbnail(galleryButton);
+        galleryButton=iconButton("▧","Galeri",()->{if(!locked())showGallery(true);});bottom.setPadding(dp(14),0,dp(14),0);bottom.addView(galleryButton,new LinearLayout.LayoutParams(dp(48),dp(48)));bottom.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));loadGalleryThumbnail(galleryButton);
         shutter=text("",42);shutter.setContentDescription("Çek / durdur");shutter.setOnClickListener(v->capture());pressMotion(shutter);shutter.setOnLongClickListener(v->{minimal=!minimal;updateControls();return true;});
-        LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(72),dp(72));sp.setMargins(dp(38),0,dp(38),0);bottom.addView(shutter,sp);
+        LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(72),dp(72));bottom.addView(shutter,sp);bottom.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         flip=iconButton("↻","Ön arka kamera değiştir",()->{if(!locked()){front=!front;forceConcurrent=false;wideFailed=false;wideActive=false;preserveZoom=false;rebind();}});bottom.addView(flip,new LinearLayout.LayoutParams(dp(48),dp(48)));
         add(controls,bottom);
         modes=row();modes.setGravity(Gravity.CENTER);
@@ -331,7 +332,7 @@ public class MainActivity extends ComponentActivity {
         add(tools,button("⚙",this::settings));add(tools,button("◷",()->chooseTimer()));add(tools,button("▣",()->chooseRatio()));
         zoomLabel=button("1×",this::chooseZoom);add(tools,zoomLabel);add(tools,button("⛶",()->{minimal=true;expanded=false;updateControls();toast("Kontroller için ekrana çift dokun veya çekim tuşuna uzun bas.");}));
         place(root,tools,Gravity.RIGHT|Gravity.CENTER_VERTICAL,12,0);
-        zoomDial=new ZoomDial(this);FrameLayout.LayoutParams dialParams=new FrameLayout.LayoutParams(-1,dp(126),Gravity.BOTTOM);dialParams.bottomMargin=dp(150);root.addView(zoomDial,dialParams);zoomDial.setVisibility(View.GONE);
+        dialOpening=false;zoomDial=new ZoomDial(this);FrameLayout.LayoutParams dialParams=new FrameLayout.LayoutParams(-1,dp(126),Gravity.BOTTOM);dialParams.bottomMargin=dp(150);root.addView(zoomDial,dialParams);zoomDial.setVisibility(View.GONE);
         updateControls();enter(controls,12,240);
         com.google.common.util.concurrent.ListenableFuture<ProcessCameraProvider> f=ProcessCameraProvider.getInstance(this);
         f.addListener(()->{try{provider=f.get();if(cameraScreen)rebind();}catch(Exception e){toast("Kamera başlatılamadı: "+e.getMessage());}},main);
@@ -364,7 +365,7 @@ public class MainActivity extends ComponentActivity {
     void updateControls(){
         animateVisibility(modes,!minimal,false);animateVisibility(flip,!minimal,false);animateVisibility(galleryButton,!minimal,false);
         animateVisibility(lensBar,!minimal,false);animateVisibility(topBar,true,false);animateVisibility(menu,!minimal,true);animateVisibility(tools,!minimal&&expanded,true);
-        if(topBar!=null){for(int i=0;i<topBar.getChildCount();i++){View v=topBar.getChildAt(i);if(v!=flash&&v!=menu)animateVisibility(v,!minimal,true);}}
+        if(topBar!=null){for(int i=0;i<topBar.getChildCount();i++){View v=topBar.getChildAt(i);if(v instanceof TextView&&v!=flash&&v!=menu)animateVisibility(v,!minimal,true);}}
         if(controls!=null){GradientDrawable fade=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x00000000,0xaa000000,0xff000000});controls.setBackground(minimal?null:fade);}
         if(topBar!=null)topBar.setBackground(minimal?null:new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xaa000000,0x00000000}));
         layoutPreviewArea();sizePreview();
@@ -388,7 +389,7 @@ public class MainActivity extends ComponentActivity {
     void setMode(boolean v){if(!locked()&&movie!=v){wideFailed=false;movie=v;if(movie&&ratio.equals("3:4"))ratio="9:16";else if(!movie&&ratio.equals("9:16"))ratio="3:4";preserveZoom=true;pendingZoom=zoom;rebind();updateControls();}}
     void rebind(){
         if(!cameraScreen||provider==null)return;
-        int gen=++bindGeneration;busy=true;sizePreview();indicator.setText("…");
+        int gen=++bindGeneration;busy=true;sizePreview();indicator.setText("…");preview.animate().cancel();preview.animate().alpha(.18f).setDuration(90).start();
         preview.post(()->{
             if(gen!=bindGeneration||!cameraScreen)return;
             try{
@@ -401,8 +402,8 @@ public class MainActivity extends ComponentActivity {
                 }
                 if(camera==null){try{camera=provider.bindToLifecycle(this,selector,group);}catch(Exception highResError){provider.unbindAll();camera=provider.bindToLifecycle(this,selector,makeGroup(false));}}
                 float requested=preserveZoom?pendingZoom:(wideActive?wideBase:1f);boolean show=preserveZoom;preserveZoom=false;busy=false;indicator.setText("");if(!wideActive&&!front){ZoomState nativeState=camera.getCameraInfo().getZoomState().getValue();if(nativeState!=null){mainMin=nativeState.getMinZoomRatio();mainMax=nativeState.getMaxZoomRatio();}}applyZoom(requested,show);if(!show)resetZoomHud();refreshLensButtons();
-                if(desiredTorch)applyTorch(true,false);
-            }catch(Exception e){busy=false;if(wideActive){wideFailed=true;wideActive=false;preserveZoom=false;toast("Ultra geniş lens bu modda açılamadı.");rebind();return;}indicator.setText("Kamera açılamadı");toast("Bu ayar kombinasyonu desteklenmiyor. Çözünürlük/FPS ayarını değiştir.");}
+                if(desiredTorch)applyTorch(true,false);preview.animate().alpha(1f).setDuration(250).start();
+            }catch(Exception e){preview.animate().alpha(1f).setDuration(180).start();busy=false;if(wideActive){wideFailed=true;wideActive=false;preserveZoom=false;toast("Ultra geniş lens bu modda açılamadı.");rebind();return;}indicator.setText("Kamera açılamadı");toast("Bu ayar kombinasyonu desteklenmiyor. Çözünürlük/FPS ayarını değiştir.");}
         });
     }
     UseCaseGroup makeGroup(boolean highResolution){
@@ -493,11 +494,11 @@ public class MainActivity extends ComponentActivity {
     float maximumZoom(){ZoomState z=camera==null?null:camera.getCameraInfo().getZoomState().getValue();if(z==null)return 1f;return wideActive?Math.max(mainMax,z.getMaxZoomRatio()*wideBase):z.getMaxZoomRatio();}
     void showDial(){
         if(zoomDial==null||!cameraScreen)return;handler.removeCallbacks(hideDial);
-        if(zoomDial.getVisibility()!=View.VISIBLE||zoomDial.getAlpha()<.99f){if(zoomDial.getVisibility()!=View.VISIBLE){zoomDial.setAlpha(0);zoomDial.setTranslationY(dp(12));zoomDial.setVisibility(View.VISIBLE);}zoomDial.animate().alpha(1).translationY(0).setDuration(150).start();}
+        if(zoomDial.getVisibility()!=View.VISIBLE||(!dialOpening&&zoomDial.getAlpha()<.99f)){ZoomDial dial=zoomDial;dial.animate().cancel();if(dial.getVisibility()!=View.VISIBLE){dial.setAlpha(0);dial.setTranslationY(dp(12));dial.setVisibility(View.VISIBLE);}dialOpening=true;dial.animate().alpha(1).translationY(0).setDuration(150).withEndAction(()->dialOpening=false).start();}
         zoomDial.invalidate();handler.postDelayed(hideDial,Math.abs(zoom-1f)<.05f?1000:3000);
     }
     void dismissDial(){
-        if(zoomDial==null||zoomDial.dragging)return;ZoomDial dial=zoomDial;dial.animate().cancel();dial.animate().alpha(0).translationY(dp(10)).setDuration(180).withEndAction(()->{if(dial==zoomDial&&dial.getAlpha()<.01f)dial.setVisibility(View.GONE);}).start();
+        if(zoomDial==null||zoomDial.dragging)return;dialOpening=false;ZoomDial dial=zoomDial;dial.animate().cancel();dial.animate().alpha(0).translationY(dp(10)).setDuration(180).withEndAction(()->{if(dial==zoomDial&&dial.getAlpha()<.01f)dial.setVisibility(View.GONE);}).start();
     }
     void dialDrag(float dx){if(camera==null||busy)return;if(zoomAnimator!=null)zoomAnimator.cancel();float value=(float)(zoom*Math.exp(-dx/dp(118)));setZoom(Math.max(widestZoom(),Math.min(maximumZoom(),value)));showDial();}
     void refreshLensButtons(){
@@ -548,8 +549,15 @@ public class MainActivity extends ComponentActivity {
         add(panel,button("Mikrofon · "+(sound?"Açık":"Kapalı"),()->{d.dismiss();sound=!sound;}));
         add(panel,button("Çekim oranı · "+ratio,()->{d.dismiss();chooseRatio();}));
         add(panel,button("Geri sayım · "+timer+" sn",()->{d.dismiss();chooseTimer();}));
-        add(panel,button("Güncellemeleri kontrol et",()->{d.dismiss();updater.check(true);}));add(panel,button("Kapat",d::dismiss));d.setContentView(panel);
+        add(panel,button("Lens uyumluluğu",()->{d.dismiss();showLensInfo();}));add(panel,button("Güncellemeleri kontrol et",()->{d.dismiss();updater.check(true);}));add(panel,button("Kapat",d::dismiss));d.setContentView(panel);
         Window w=d.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setLayout(-1,-2);w.setGravity(Gravity.BOTTOM);w.setWindowAnimations(R.style.VCameraSheetAnimation);}d.show();if(w!=null)w.setLayout(-1,-2);
+    }
+    void showLensInfo(){
+        StringBuilder info=new StringBuilder();
+        try{for(String id:manager.getCameraIdList()){CameraCharacteristics c=manager.getCameraCharacteristics(id);if(!Objects.equals(c.get(CameraCharacteristics.LENS_FACING),CameraCharacteristics.LENS_FACING_BACK))continue;info.append("Arka kamera ").append(id).append("  •  ").append(Arrays.toString(c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS))).append(" mm\n");if(Build.VERSION.SDK_INT>=30)info.append("Zoom: ").append(c.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)).append("\n");info.append("Fiziksel lensler: ").append(c.getPhysicalCameraIds()).append("\n\n");}}catch(Exception e){info.append("Lens bilgisi okunamadı.\n");}
+        info.append("VCamera minimum: ").append(String.format(Locale.US,"%.2f×",widestZoom()));
+        if(!separateWide()&&widestZoom()>=.95f)info.append("\nUltra geniş lens Android API üzerinden kullanılamıyor.");
+        android.app.AlertDialog dlg=new android.app.AlertDialog.Builder(this).setTitle("Lens uyumluluğu").setMessage(info.toString()).setPositiveButton("Kapat",null).create();showAnimatedDialog(dlg);
     }
     void capture(){
         if(recording!=null){Recording r=recording;recording=null;finalizing=true;r.stop();updateControls();return;}
@@ -629,5 +637,5 @@ public class MainActivity extends ComponentActivity {
     @Override public void onBackPressed(){if(exporting)return;if(cameraScreen&&locked()){capture();return;}if(screen==3||screen==2){showGallery(false);return;}if(screen==1){requestCamera();return;}if(cameraScreen&&minimal){minimal=false;updateControls();return;}if(cameraScreen&&expanded){expanded=false;updateControls();return;}super.onBackPressed();}
     @Override protected void onResume(){super.onResume();if(updater!=null)updater.onResume();}
     @Override protected void onStop(){super.onStop();if(cameraScreen){desiredTorch=false;disableTorchHardware();if(recording!=null){finalizing=true;recording.stop();recording=null;}counting=false;++countdownToken;updateControls();}if(player!=null)player.pause();if(studio!=null)studio.pause();}
-    @Override protected void onDestroy(){if(updater!=null)updater.close();closeStudio();stopCamera();stopPlayer();if(transformer!=null)transformer.cancel();try{manager.unregisterTorchCallback(torchCallback);}catch(Exception ignored){}io.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){if(updater!=null)updater.close();closeStudio();stopCamera();stopPlayer();if(transformer!=null)transformer.cancel();try{manager.unregisterTorchCallback(torchCallback);}catch(Exception ignored){}io.shutdown();photoIo.shutdownNow();super.onDestroy();}
 }
