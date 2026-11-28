@@ -4,15 +4,18 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: vcamera-release
   cancel-in-progress: false
 jobs:
   build:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Kkenshix/VCamera'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -31,7 +34,7 @@ jobs:
         env:
           SIGNING_SECRET: ${{ secrets.VCAMERA_SIGNING }}
         run: |
-          if [ -z "$SIGNING_SECRET" ]; then echo "::error::Set VCamERA_SIGNING repository secret (VCAMERA_SIGNING) before publishing."; exit 1; fi
+          if [ -z "$SIGNING_SECRET" ]; then echo "::error::Set VCAMERA_SIGNING repository secret before publishing."; exit 1; fi
           python3 - <<'PY'
           import os, json, base64, subprocess
           s=json.loads(os.environ['SIGNING_SECRET'])
@@ -50,12 +53,24 @@ jobs:
         with:
           name: VCamera-v1.4
           path: VCamera-v1.4.apk
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.repository == 'Kkenshix/VCamera'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: VCamera-v1.4
       - name: Publish v1.4
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           if gh release view v1.4 >/dev/null 2>&1; then
-            gh release upload v1.4 VCamera-v1.4.apk --clobber
+            echo 'v1.4 already exists; published APKs are immutable. Increment the app version for a new release.'
+            gh release view v1.4 --json assets --jq '.assets[].name' | grep -Fx 'VCamera-v1.4.apk'
           else
             gh release create v1.4 VCamera-v1.4.apk --target "$GITHUB_SHA" --title "VCamera v1.4" --notes "New camera layout, ultra-wide detection, animated zoom and in-app GitHub updates. Permanently signed release. Android installation confirmation required."
           fi

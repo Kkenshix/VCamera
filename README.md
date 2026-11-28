@@ -17,3 +17,10 @@ Arka kamera için CameraControl.enableTorch kullanılır. Ön kamera varsayılan
 ## Derleme
 JDK 17, Gradle 8.11.1, Android SDK 36. `gradle :app:assembleDebug`.
 GitHub Actions, VCAMERA_SIGNING isimli repo secret içinde saklanan kalıcı anahtarla release APK imzalar. Anahtar değişmemelidir. Eski debug imzalı sürümden geçişte bir defa kaldırıp yeniden yüklemek gerekebilir. Sonraki sürümler uygulama içinden kontrol edilir, Android kurulum onayıyla yüklenir. Kaynak lisansı ayrıca belirlenmelidir.
+
+## Public repo güvenliği ve gizlilik
+- Kaynak kod herkese açık; imzalama anahtarı yalnızca GitHub Actions repository secret olarak saklanır. Anahtarı, şifresini ve yedeklerini commit etmeyin.
+- Yayın işlemi yalnızca orijinal reponun main dalında çalışır. Derleme token'ı salt okunur, yayın token'ı ayrı job'da kullanılır. Fork/PR koduna imzalama anahtarı verilmez.
+- Kamera ve galeri verileri cihazda işlenir; güncelleme kontrolü yalnızca GitHub'a bağlanır. Reklam/analitik SDK yoktur.
+- Yayınlanmış APK değiştirilmez; yeni güncellemelerde versionCode ve versionName artırılır ve yeni etiket kullanılır.
+- Kaynak kodun herkese açık olması tek başına açık kaynak lisansı anlamına gelmez; lisans seçimi repo sahibine aittir.

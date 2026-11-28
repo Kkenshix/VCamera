@@ -3,3 +3,14 @@
 **/build/
 .idea/
 *.iml
+
+# Never commit signing keys or local credentials
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*SIGNING_SECRET*
+keystore.properties
+.env
+.env.*
