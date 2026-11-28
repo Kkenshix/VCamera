@@ -8,7 +8,7 @@ Reklamsız, çevrimdışı çekim yapabilen Android kamera ve video düzenleyici
 - Ön/arka kamera, sürekli LED kontrolü, fotoğraf/video, geri sayım, yakınlaştırma.
 - Kayıt oranı: 9:16, 1:1, 16:9, 3:4, 4:3, 4:5, 2:3, 21:9 ve tam ekran. CameraX viewport ile çıktı kırpma.
 - 720p / 1080p / 4K, FPS ve sabitleme tercihleri (donanım desteğine bağlı).
-- Bir videodan birden fazla zaman aralığı seçip tek MP4 olarak dışa aktar. Orijinal dosya korunur.
+- Studio: küçük resimli zaman çizelgesi, sürüklenen kırpma sınırları, bölme, parça sıralama, geri alma, döndürme/ayna, renk ayarları, oran kırpma, ses kapatma ve çıktı çözünürlüğü. Orijinal dosya korunur.
 - Galeriye MediaStore üzerinden kayıt. İnternet yalnızca GitHub sürüm kontrolü ve APK güncellemesi için kullanılır.
 
 ## Flaş uyumluluğu

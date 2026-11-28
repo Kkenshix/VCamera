@@ -63,6 +63,9 @@ public class MainActivity extends ComponentActivity {
     float zoom=1f;
     long recordStart=0;
     VideoView player;
+    StudioEditor studio;
+    int screen=0; // 0 camera, 1 gallery, 2 photo, 3 editor
+    final LinkedHashMap<Uri,Media> recentMedia=new LinkedHashMap<>();
     UpdateManager updater;
     Transformer transformer;
     File exportFile;
@@ -86,10 +89,10 @@ public class MainActivity extends ComponentActivity {
         cameraPermission=registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(),r->{
             if(granted(Manifest.permission.CAMERA)) showCamera(); else {showGallery(false);toast("Kamera izni gerekli.");}
         });
-        galleryPermission=registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(),r->showGallery(false));
+        galleryPermission=registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(),r->{if(screen==1)showGallery(false);});
         micPermission=registerForActivityResult(new ActivityResultContracts.RequestPermission(),r->{if(cameraScreen && movie && !busy) startCountdown();});
         pickVideo=registerForActivityResult(new ActivityResultContracts.OpenDocument(),u->{if(u!=null) openEditor(u);});
-        findLed(); updater=new UpdateManager(this); requestCamera();
+        findLed(); restoreRecent(); updater=new UpdateManager(this); requestCamera();
     }
     boolean granted(String p){return ContextCompat.checkSelfPermission(this,p)==PackageManager.PERMISSION_GRANTED;}
     void findLed(){
@@ -179,25 +182,46 @@ public class MainActivity extends ComponentActivity {
         else if(Build.VERSION.SDK_INT>=33)galleryPermission.launch(new String[]{Manifest.permission.READ_MEDIA_IMAGES,Manifest.permission.READ_MEDIA_VIDEO});
         else galleryPermission.launch(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE});
     }
-    static class Media {Uri uri;String name;boolean video;Media(Uri u,String n,boolean v){uri=u;name=n;video=v;}}
+    static class Media {Uri uri;String name;boolean video;long date;Media(Uri u,String n,boolean v,long d){uri=u;name=n;video=v;date=d;}}
+    boolean hasGalleryAccess(){
+        return Build.VERSION.SDK_INT>=33?granted(Manifest.permission.READ_MEDIA_IMAGES)&&granted(Manifest.permission.READ_MEDIA_VIDEO):granted(Manifest.permission.READ_EXTERNAL_STORAGE);
+    }
+    void restoreRecent(){
+        try{org.json.JSONArray a=new org.json.JSONArray(getPreferences(0).getString("recentMedia","[]"));for(int i=0;i<a.length();i++){org.json.JSONObject m=a.getJSONObject(i);Uri u=Uri.parse(m.getString("uri"));recentMedia.put(u,new Media(u,m.optString("name","VCamera"),m.getBoolean("video"),m.getLong("date")));}}catch(Exception ignored){}
+    }
+    void rememberMedia(Uri uri,boolean video){
+        if(uri==null||uri.equals(Uri.EMPTY))return;
+        recentMedia.put(uri,new Media(uri,"VCamera",video,System.currentTimeMillis()));
+        while(recentMedia.size()>250)recentMedia.remove(recentMedia.keySet().iterator().next());
+        org.json.JSONArray a=new org.json.JSONArray();for(Media m:recentMedia.values())try{a.put(new org.json.JSONObject().put("uri",m.uri.toString()).put("name",m.name).put("video",m.video).put("date",m.date));}catch(Exception ignored){}
+        getPreferences(0).edit().putString("recentMedia",a.toString()).apply();
+        if(cameraScreen&&galleryButton!=null)loadGalleryThumbnail(galleryButton);
+    }
+    List<Media> queryMedia(List<Media> saved){
+        Map<Uri,Media> found=new HashMap<>();
+        for(Media m:saved){try(android.os.ParcelFileDescriptor fd=getContentResolver().openFileDescriptor(m.uri,"r")){if(fd!=null)found.put(m.uri,m);}catch(Exception ignored){}}
+        for(boolean video:new boolean[]{true,false}){
+            Uri collection=video?MediaStore.Video.Media.EXTERNAL_CONTENT_URI:MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+            try(Cursor c=getContentResolver().query(collection,new String[]{"_id","_display_name","date_added"},"is_pending=0",null,"date_added DESC")){
+                if(c!=null){int count=0;while(c.moveToNext()&&count++<250){Uri uri=ContentUris.withAppendedId(collection,c.getLong(0));found.put(uri,new Media(uri,c.getString(1),video,c.getLong(2)*1000L));}}
+            }catch(Exception ignored){}
+        }
+        List<Media> items=new ArrayList<>(found.values());items.sort((a,b)->Long.compare(b.date,a.date));return items;
+    }
+    void closeStudio(){if(studio!=null){studio.release();studio=null;}}
     void showGallery(boolean first){
-        if(exporting)return;stopCamera();stopPlayer();base(false);
+        if(exporting)return;closeStudio();stopCamera();stopPlayer();screen=1;base(false);
         long gen=++galleryGeneration;
         LinearLayout page=column();page.setPadding(dp(16),dp(14),dp(16),dp(14));root.addView(page,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout head=row();TextView title=text("VCamera",26);title.setTypeface(null,Typeface.BOLD);title.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        head.addView(title,new LinearLayout.LayoutParams(0,dp(54),1));head.addView(button("Kamera",this::requestCamera));add(page,head);
-        LinearLayout actions=row();cell(actions,button("Video seç",()->pickVideo.launch(new String[]{"video/*"})));cell(actions,button("Galeri erişimi",this::askGallery));add(page,actions);
+        head.addView(button("‹",this::requestCamera),0);head.addView(title,new LinearLayout.LayoutParams(0,dp(54),1));head.addView(button("Kamera",this::requestCamera));add(page,head);
+        LinearLayout actions=row();cell(actions,button("Video seç",()->pickVideo.launch(new String[]{"video/*"})));if(!hasGalleryAccess())cell(actions,button("Tüm medyaya izin ver",this::askGallery));add(page,actions);
         TextView label=text("Galeri",18);label.setGravity(Gravity.START);add(page,label);
         ScrollView scroll=new ScrollView(this);LinearLayout grid=column();scroll.addView(grid);page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         TextView empty=text("Yükleniyor…",15);add(grid,empty);
+        List<Media> saved=new ArrayList<>(recentMedia.values());
         io.execute(()->{
-            List<Media> items=new ArrayList<>();
-            for(boolean isVideo:new boolean[]{true,false}){
-                Uri collection=isVideo?MediaStore.Video.Media.EXTERNAL_CONTENT_URI:MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-                try(Cursor c=getContentResolver().query(collection,new String[]{"_id","_display_name","date_added"},null,null,"date_added DESC")){
-                    if(c!=null)while(c.moveToNext() && items.size()<400)items.add(new Media(ContentUris.withAppendedId(collection,c.getLong(0)),c.getString(1),isVideo));
-                }catch(Exception ignored){}
-            }
+            List<Media> items=queryMedia(saved);
             main.execute(()->{
                 if(gen!=galleryGeneration||cameraScreen||isFinishing())return;
                 grid.removeAllViews();
@@ -215,12 +239,12 @@ public class MainActivity extends ComponentActivity {
                 }
             });
         });
-        if(first && !granted(Build.VERSION.SDK_INT>=33?Manifest.permission.READ_MEDIA_VIDEO:Manifest.permission.READ_EXTERNAL_STORAGE))askGallery();
+        if(first&&!hasGalleryAccess()&&!getPreferences(0).getBoolean("galleryAsked",false)){getPreferences(0).edit().putBoolean("galleryAsked",true).apply();askGallery();}
     }
-    void openPhoto(Uri u){++galleryGeneration;stopCamera();base(false);ImageView iv=new ImageView(this);iv.setScaleType(ImageView.ScaleType.FIT_CENTER);iv.setImageURI(u);root.addView(iv,new FrameLayout.LayoutParams(-1,-1));place(root,button("‹",()->showGallery(false)),Gravity.TOP|Gravity.LEFT,12,12);}
+    void openPhoto(Uri u){closeStudio();++galleryGeneration;stopCamera();screen=2;base(false);ImageView iv=new ImageView(this);iv.setScaleType(ImageView.ScaleType.FIT_CENTER);iv.setImageURI(u);root.addView(iv,new FrameLayout.LayoutParams(-1,-1));place(root,button("‹",()->showGallery(false)),Gravity.TOP|Gravity.LEFT,12,12);}
     void place(FrameLayout parent,View v,int gravity,int x,int y){FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(-2,-2,gravity);p.setMargins(dp(x),dp(y),dp(x),dp(y));parent.addView(v,p);}
     void showCamera(){
-        ++galleryGeneration;stopPlayer();cameraScreen=true;minimal=false;expanded=false;base(true);
+        closeStudio();++galleryGeneration;stopPlayer();screen=0;cameraScreen=true;minimal=false;expanded=false;base(true);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         previewFrame=new FrameLayout(this);root.addView(previewFrame,new FrameLayout.LayoutParams(-1,-1));layoutPreviewArea();
         preview=new PreviewView(this);preview.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);preview.setScaleType(PreviewView.ScaleType.FILL_CENTER);
@@ -242,30 +266,30 @@ public class MainActivity extends ComponentActivity {
             }});
         preview.setOnTouchListener((v,e)->{pinch.onTouchEvent(e);restore.onTouchEvent(e);return true;});
         indicator=text("",20);indicator.setTypeface(null,Typeface.BOLD);place(root,indicator,Gravity.TOP|Gravity.CENTER_HORIZONTAL,12,22);
-        controls=column();controls.setGravity(Gravity.CENTER);FrameLayout.LayoutParams cp=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);cp.setMargins(dp(12),0,dp(12),dp(24));root.addView(controls,cp);
-        controls.setBackgroundColor(BLACK);controls.setPadding(dp(12),dp(6),dp(12),dp(4));
+        controls=column();controls.setGravity(Gravity.CENTER);FrameLayout.LayoutParams cp=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);cp.setMargins(0,0,0,0);root.addView(controls,cp);controls.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(b-t!=ob-ot)layoutPreviewArea();});
+        controls.setBackgroundColor(BLACK);controls.setPadding(dp(12),dp(4),dp(12),dp(16));
         topBar=row();topBar.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);topBar.setBackgroundColor(BLACK);
-        FrameLayout.LayoutParams topParams=new FrameLayout.LayoutParams(-1,dp(64),Gravity.TOP);root.addView(topBar,topParams);
-        flash=iconButton("ϟ","Fiziksel flaş",this::toggleTorch);topBar.addView(flash,new LinearLayout.LayoutParams(dp(44),dp(44)));
-        TextView aspectButton=iconButton("▣","Çekim oranı",this::chooseRatio);topBar.addView(aspectButton,new LinearLayout.LayoutParams(dp(44),dp(44)));
-        menu=iconButton("⋯","Kontrolleri genişlet",()->{expanded=!expanded;updateControls();});topBar.addView(menu,new LinearLayout.LayoutParams(dp(48),dp(44)));topBar.setPadding(0,0,dp(12),0);
+        FrameLayout.LayoutParams topParams=new FrameLayout.LayoutParams(-1,dp(46),Gravity.TOP);root.addView(topBar,topParams);topBar.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(b-t!=ob-ot)layoutPreviewArea();});
+        flash=iconButton("ϟ","Fiziksel flaş",this::toggleTorch);addTopIcon(flash);
+        TextView aspectButton=iconButton("▣","Çekim oranı",this::chooseRatio);addTopIcon(aspectButton);
+        menu=iconButton("⋯","Kontrolleri genişlet",()->{expanded=!expanded;updateControls();});addTopIcon(menu);topBar.setPadding(0,0,dp(12),0);
         lensBar=row();lensBar.setGravity(Gravity.CENTER);
         wideButton=iconButton("0.5×","Ultra geniş kamera",()->smoothZoom(widestZoom()));normalButton=iconButton("1×","Normal kamera",()->smoothZoom(1f));teleButton=iconButton("2×","2 kat yakınlaştır",()->smoothZoom(2f));
-        for(TextView v:new TextView[]{wideButton,normalButton,teleButton}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(46),dp(40));lp.setMargins(dp(4),0,dp(4),0);lensBar.addView(v,lp);}
+        for(TextView v:new TextView[]{wideButton,normalButton,teleButton}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(42),dp(34));lp.setMargins(dp(4),0,dp(4),0);lensBar.addView(v,lp);}
         add(controls,lensBar);
         zoomHud=text("",18);zoomHud.setTypeface(null,Typeface.BOLD);zoomHud.setIncludeFontPadding(false);
         zoomHud.setBackground(bg(0xbb151515,20));zoomHud.setPadding(dp(14),0,dp(14),0);
-        LinearLayout.LayoutParams zp=new LinearLayout.LayoutParams(-2,dp(30));zp.gravity=Gravity.CENTER_HORIZONTAL;controls.addView(zoomHud,zp);
+        LinearLayout.LayoutParams zp=new LinearLayout.LayoutParams(-2,dp(25));zp.gravity=Gravity.CENTER_HORIZONTAL;controls.addView(zoomHud,zp);
         zoomHud.setVisibility(View.INVISIBLE);zoomHud.setAlpha(0f);zoomHud.setOnClickListener(v->{if(!locked()||recording!=null)chooseZoom();});
         LinearLayout bottom=row();bottom.setGravity(Gravity.CENTER);
-        galleryButton=iconButton("▧","Galeri",()->{if(!locked())showGallery(true);});bottom.addView(galleryButton,new LinearLayout.LayoutParams(dp(56),dp(56)));loadGalleryThumbnail(galleryButton);
+        galleryButton=iconButton("▧","Galeri",()->{if(!locked())showGallery(true);});bottom.addView(galleryButton,new LinearLayout.LayoutParams(dp(48),dp(48)));loadGalleryThumbnail(galleryButton);
         shutter=text("",42);shutter.setContentDescription("Çek / durdur");shutter.setOnClickListener(v->capture());pressMotion(shutter);shutter.setOnLongClickListener(v->{minimal=!minimal;updateControls();return true;});
-        LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(76),dp(76));sp.setMargins(dp(36),0,dp(36),0);bottom.addView(shutter,sp);
-        flip=iconButton("↻","Ön arka kamera değiştir",()->{if(!locked()){front=!front;forceConcurrent=false;wideActive=false;preserveZoom=false;rebind();}});bottom.addView(flip,new LinearLayout.LayoutParams(dp(56),dp(56)));
+        LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(72),dp(72));sp.setMargins(dp(36),0,dp(36),0);bottom.addView(shutter,sp);
+        flip=iconButton("↻","Ön arka kamera değiştir",()->{if(!locked()){front=!front;forceConcurrent=false;wideActive=false;preserveZoom=false;rebind();}});bottom.addView(flip,new LinearLayout.LayoutParams(dp(48),dp(48)));
         add(controls,bottom);
         modes=row();modes.setGravity(Gravity.CENTER);
         photoMode=text("FOTOĞRAF",15);videoMode=text("VİDEO",15);
-        for(TextView v:new TextView[]{photoMode,videoMode}){v.setTypeface(null,Typeface.BOLD);v.setPadding(dp(18),dp(14),dp(18),dp(14));pressMotion(v);modes.addView(v);}
+        for(TextView v:new TextView[]{photoMode,videoMode}){v.setTypeface(null,Typeface.BOLD);v.setPadding(dp(18),dp(8),dp(18),dp(8));pressMotion(v);modes.addView(v);}
         photoMode.setOnClickListener(v->setMode(false));videoMode.setOnClickListener(v->setMode(true));add(controls,modes);
         tools=column();tools.setBackground(bg(0xee151515,26));tools.setPadding(dp(5),dp(5),dp(5),dp(5));
         add(tools,button("⚙",this::settings));add(tools,button("◷",()->chooseTimer()));add(tools,button("▣",()->chooseRatio()));
@@ -279,20 +303,25 @@ public class MainActivity extends ComponentActivity {
     TextView iconButton(String glyph,String desc,Runnable action){
         TextView t=button(glyph,action);t.setTextSize(24);t.setPadding(0,0,0,0);t.setContentDescription(desc);return t;
     }
+    void addTopIcon(TextView t){
+        t.setTextSize(19);t.setBackground(bg(Color.TRANSPARENT,20));
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(dp(38),dp(38));p.setMargins(dp(5),0,dp(5),0);topBar.addView(t,p);
+    }
     void loadGalleryThumbnail(TextView tile){
+        List<Media> saved=new ArrayList<>(recentMedia.values());
         io.execute(()->{
-            try(Cursor c=getContentResolver().query(MediaStore.Files.getContentUri("external"),new String[]{"_id","media_type"},"media_type IN (1,3)",null,"date_added DESC")){
-                if(c!=null&&c.moveToFirst()){
-                    Uri base=c.getInt(1)==3?MediaStore.Video.Media.EXTERNAL_CONTENT_URI:MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-                    android.graphics.Bitmap bm=getContentResolver().loadThumbnail(ContentUris.withAppendedId(base,c.getLong(0)),new Size(144,144),null);
-                    main.execute(()->{if(tile!=galleryButton||!cameraScreen)return;androidx.core.graphics.drawable.RoundedBitmapDrawable image=androidx.core.graphics.drawable.RoundedBitmapDrawableFactory.create(getResources(),bm);image.setCircular(true);tile.setBackground(image);tile.setText("");});
-                }
-            }catch(Exception ignored){}
+            for(Media m:queryMedia(saved)){
+                try{
+                    android.graphics.Bitmap bm=getContentResolver().loadThumbnail(m.uri,new Size(144,144),null);
+                    main.execute(()->{if(tile!=galleryButton||!cameraScreen)return;androidx.core.graphics.drawable.RoundedBitmapDrawable image=androidx.core.graphics.drawable.RoundedBitmapDrawableFactory.create(getResources(),bm);image.setCircular(true);tile.setBackground(image);tile.setText("");});break;
+                }catch(Exception ignored){}
+            }
         });
     }
     void layoutPreviewArea(){
         if(previewFrame==null)return;FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)previewFrame.getLayoutParams();
-        int top=minimal?0:dp(64),bottom=minimal?0:dp(220);
+        int top=minimal?0:(topBar==null||topBar.getParent()!=root||topBar.getHeight()==0?dp(46):topBar.getHeight());
+        int bottom=minimal?0:(controls==null||controls.getParent()!=root||controls.getHeight()==0?dp(185):controls.getHeight());
         if(p.topMargin!=top||p.bottomMargin!=bottom){p.topMargin=top;p.bottomMargin=bottom;previewFrame.setLayoutParams(p);}
     }
     void updateControls(){
@@ -375,7 +404,7 @@ public class MainActivity extends ComponentActivity {
             new ConcurrentCamera.SingleCameraConfig(CameraSelector.DEFAULT_BACK_CAMERA,secondary,this)));
         camera=both.getCameras().get(0);torchCamera=both.getCameras().get(1);concurrent=true;
     }
-    void refreshFlash(){if(flash==null)return;flash.setText(torch?"ϟ ON":"ϟ");flash.setTextColor(torch?BLACK:WHITE);flash.setBackground(bg(torch?WHITE:GRAY,28));}
+    void refreshFlash(){if(flash==null)return;flash.setText("ϟ");flash.setContentDescription(torch?"Flaş açık":"Flaş kapalı");flash.setTextColor(torch?BLACK:WHITE);flash.setBackground(bg(torch?WHITE:Color.TRANSPARENT,20));}
     void toggleTorch(){
         if(!cameraScreen||camera==null||busy){toast("Kamera hazırlanıyor.");return;}
         desiredTorch=!desiredTorch;applyTorch(desiredTorch,true);
@@ -490,7 +519,7 @@ public class MainActivity extends ComponentActivity {
         if(!movie&&photo!=null){
             View blink=new View(this);blink.setBackgroundColor(WHITE);blink.setAlpha(.35f);previewFrame.addView(blink,new FrameLayout.LayoutParams(-1,-1));blink.animate().alpha(0f).setDuration(180).withEndAction(()->{if(blink.getParent() instanceof ViewGroup)((ViewGroup)blink.getParent()).removeView(blink);}).start();
             busy=true;ImageCapture.OutputFileOptions opts=new ImageCapture.OutputFileOptions.Builder(getContentResolver(),MediaStore.Images.Media.EXTERNAL_CONTENT_URI,mediaValues(false,"VC_")).build();
-            photo.takePicture(opts,main,new ImageCapture.OnImageSavedCallback(){public void onImageSaved(ImageCapture.OutputFileResults r){busy=false;toast("Fotoğraf galeriye kaydedildi.");}public void onError(ImageCaptureException e){busy=false;toast("Fotoğraf kaydedilemedi.");}});
+            photo.takePicture(opts,main,new ImageCapture.OnImageSavedCallback(){public void onImageSaved(ImageCapture.OutputFileResults r){busy=false;rememberMedia(r.getSavedUri(),false);toast("Fotoğraf galeriye kaydedildi.");}public void onError(ImageCaptureException e){busy=false;toast("Fotoğraf kaydedilemedi.");}});
         }else if(movie&&video!=null){
             try{
                 MediaStoreOutputOptions opts=new MediaStoreOutputOptions.Builder(getContentResolver(),MediaStore.Video.Media.EXTERNAL_CONTENT_URI).setContentValues(mediaValues(true,"VC_")).build();
@@ -499,7 +528,7 @@ public class MainActivity extends ComponentActivity {
                 recording=pending.start(main,event->{
                     if(event instanceof VideoRecordEvent.Start){recordStart=SystemClock.elapsedRealtime();updateControls();}
                     else if(event instanceof VideoRecordEvent.Status){if(recording!=null)indicator.setText(format((SystemClock.elapsedRealtime()-recordStart)));}
-                    else if(event instanceof VideoRecordEvent.Finalize){recording=null;finalizing=false;indicator.setText("");if(cameraScreen)updateControls();VideoRecordEvent.Finalize f=(VideoRecordEvent.Finalize)event;toast(f.hasError()?"Kayıt hatası: "+f.getError():"Video galeriye kaydedildi.");}
+                    else if(event instanceof VideoRecordEvent.Finalize){recording=null;finalizing=false;indicator.setText("");if(cameraScreen)updateControls();VideoRecordEvent.Finalize f=(VideoRecordEvent.Finalize)event;if(!f.hasError())rememberMedia(f.getOutputResults().getOutputUri(),true);toast(f.hasError()?"Kayıt hatası: "+f.getError():"Video galeriye kaydedildi.");}
                 });updateControls();
             }catch(Exception e){recording=null;toast("Video başlatılamadı: "+e.getMessage());}
         }
@@ -514,38 +543,16 @@ public class MainActivity extends ComponentActivity {
     static String format(long ms){return String.format(Locale.US,"%02d:%02d.%01d",ms/60000,(ms/1000)%60,(ms%1000)/100);}
     static class Segment {long start,end;Segment(long a,long b){start=a;end=b;}}
     void openEditor(Uri u){
-        if(exporting)return;++galleryGeneration;stopCamera();stopPlayer();base(false);
-        LinearLayout page=column();page.setPadding(dp(14),dp(10),dp(14),dp(10));root.addView(page,new FrameLayout.LayoutParams(-1,-1));
-        LinearLayout h=row();h.addView(button("‹",()->showGallery(false)));TextView title=text("Video kırp",22);h.addView(title,new LinearLayout.LayoutParams(0,dp(50),1));add(page,h);
-        VideoView view=new VideoView(this);player=view;page.addView(view,new LinearLayout.LayoutParams(-1,0,1));view.setVideoURI(u);
-        LinearLayout editing=column();add(page,editing);
-        view.setOnErrorListener((mp,what,extra)->{toast("Video açılamadı.");return true;});
-        view.setOnPreparedListener(mp->{
-            if(player!=view)return;
-            int duration=view.getDuration();if(duration<=0){toast("Video süresi okunamadı.");return;}
-            List<Segment> pieces=new ArrayList<>();
-            SeekBar a=new SeekBar(this),b=new SeekBar(this);a.setMax(duration);b.setMax(duration);b.setProgress(duration);
-            TextView range=text("",17),selected=text("",14);
-            Runnable update=()->{range.setText(format(a.getProgress())+" – "+format(b.getProgress())+"  ("+format(Math.max(0,b.getProgress()-a.getProgress()))+")");long total=0;for(Segment s:pieces)total+=s.end-s.start;selected.setText(pieces.size()+" parça · "+format(total));};
-            SeekBar.OnSeekBarChangeListener listener=new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int p,boolean from){if(from){view.pause();view.seekTo(p);}update.run();}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}};
-            a.setOnSeekBarChangeListener(listener);b.setOnSeekBarChangeListener(listener);
-            add(editing,range);add(editing,text("Başlangıç",12));add(editing,a);add(editing,text("Bitiş",12));add(editing,b);
-            LinearLayout playback=row();
-            cell(playback,button("▶ Seçimi izle",()->{if(b.getProgress()<=a.getProgress())return;view.seekTo(a.getProgress());view.start();final int end=b.getProgress();handler.post(new Runnable(){public void run(){if(player!=view||!view.isPlaying())return;if(view.getCurrentPosition()>=end)view.pause();else handler.postDelayed(this,50);}});}));
-            cell(playback,button("Ⅱ",view::pause));add(editing,playback);
-            LinearLayout list=column();ScrollView partsScroll=new ScrollView(this);partsScroll.addView(list);editing.addView(partsScroll,new LinearLayout.LayoutParams(-1,dp(92)));
-            Runnable render=()->{list.removeAllViews();for(Segment s:pieces){LinearLayout line=row();TextView t=text(format(s.start)+" → "+format(s.end),14);line.addView(t,new LinearLayout.LayoutParams(0,dp(42),1));line.addView(button("×",()->{pieces.remove(s);list.removeView(line);update.run();}));add(list,line);}update.run();};
-            add(editing,selected);
-            LinearLayout actions=row();cell(actions,button("+ Parça ekle",()->{if(b.getProgress()<=a.getProgress()){toast("Bitiş başlangıçtan sonra olmalı.");return;}pieces.add(new Segment(a.getProgress(),b.getProgress()));render.run();}));cell(actions,button("Kaydet",()->{List<Segment> out=new ArrayList<>(pieces);if(out.isEmpty()&&b.getProgress()>a.getProgress())out.add(new Segment(a.getProgress(),b.getProgress()));if(out.isEmpty()){toast("Geçerli aralık seç.");return;}view.pause();export(u,out);}));add(editing,actions);update.run();view.seekTo(1);
-        });
+        if(exporting)return;closeStudio();++galleryGeneration;stopCamera();stopPlayer();screen=3;base(false);
+        studio=new StudioEditor(this,u);studio.build(root);
     }
-    void export(Uri uri,List<Segment> pieces){
+    void export(Uri uri,List<Segment> pieces,List<androidx.media3.common.Effect> effects,boolean mute,int height){
         if(exporting)return;exporting=true;
-        android.app.ProgressDialog dialog=new android.app.ProgressDialog(this);dialog.setMessage("Video hazırlanıyor…");dialog.setIndeterminate(true);dialog.setCancelable(false);dialog.setButton(android.content.DialogInterface.BUTTON_NEGATIVE,"İptal",(d,w)->{if(transformer!=null)transformer.cancel();transformer=null;exporting=false;if(exportFile!=null)exportFile.delete();});dialog.show();
+        android.app.ProgressDialog dialog=new android.app.ProgressDialog(this);dialog.setMessage("Video dışa aktarılıyor…");dialog.setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);dialog.setMax(100);dialog.setIndeterminate(false);dialog.setCancelable(false);dialog.setButton(android.content.DialogInterface.BUTTON_NEGATIVE,"İptal",(d,w)->{if(transformer!=null)transformer.cancel();transformer=null;exporting=false;if(exportFile!=null)exportFile.delete();});dialog.show();
         try{
             exportFile=new File(getCacheDir(),"export_"+System.currentTimeMillis()+".mp4");final File file=exportFile;
             List<EditedMediaItem> items=new ArrayList<>();
-            for(Segment s:pieces){MediaItem item=new MediaItem.Builder().setUri(uri).setClippingConfiguration(new MediaItem.ClippingConfiguration.Builder().setStartPositionMs(s.start).setEndPositionMs(s.end).build()).build();items.add(new EditedMediaItem.Builder(item).build());}
+            for(Segment s:pieces){MediaItem item=new MediaItem.Builder().setUri(uri).setClippingConfiguration(new MediaItem.ClippingConfiguration.Builder().setStartPositionMs(s.start).setEndPositionMs(s.end).build()).build();items.add(new EditedMediaItem.Builder(item).setRemoveAudio(mute).setEffects(new Effects(java.util.Collections.emptyList(),effects)).build());}
             Composition composition=new Composition.Builder(new EditedMediaItemSequence.Builder(items).build()).build();
             transformer=new Transformer.Builder(this).addListener(new Transformer.Listener(){
                 @Override public void onCompleted(Composition c,ExportResult r){
@@ -557,15 +564,15 @@ public class MainActivity extends ComponentActivity {
                             try(InputStream in=new FileInputStream(file);OutputStream os=getContentResolver().openOutputStream(out)){if(os==null)throw new IOException("output");byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)os.write(buf,0,n);}
                             ContentValues done=new ContentValues();done.put(MediaStore.MediaColumns.IS_PENDING,0);getContentResolver().update(out,done,null,null);ok=true;
                         }catch(Exception e){if(out!=null)getContentResolver().delete(out,null,null);}finally{file.delete();}
-                        boolean success=ok;main.execute(()->{exporting=false;dialog.dismiss();toast(success?"Kırpılan video galeriye kaydedildi.":"Dışa aktarma başarısız.");if(success&&!isFinishing())showGallery(false);});
+                        boolean success=ok;Uri savedUri=out;main.execute(()->{exporting=false;dialog.dismiss();if(success)rememberMedia(savedUri,true);toast(success?"Kırpılan video galeriye kaydedildi.":"Dışa aktarma başarısız.");if(success&&!isFinishing())showGallery(false);});
                     });
                 }
                 @Override public void onError(Composition c,ExportResult r,ExportException e){transformer=null;exporting=false;file.delete();dialog.dismiss();toast("Dışa aktarma hatası: "+e.getErrorCodeName());}
-            }).build();transformer.start(composition,file.getAbsolutePath());
+            }).build();transformer.start(composition,file.getAbsolutePath());final Transformer active=transformer;handler.post(new Runnable(){public void run(){if(transformer!=active||!exporting)return;ProgressHolder p=new ProgressHolder();int state=active.getProgress(p);if(state==Transformer.PROGRESS_STATE_AVAILABLE)dialog.setProgress(p.progress);handler.postDelayed(this,250);}});
         }catch(Exception e){exporting=false;dialog.dismiss();toast("Dışa aktarma başlatılamadı: "+e.getMessage());}
     }
-    @Override public void onBackPressed(){if(exporting)return;if(cameraScreen&&locked()){capture();return;}if(cameraScreen||player!=null){showGallery(false);return;}super.onBackPressed();}
+    @Override public void onBackPressed(){if(exporting)return;if(cameraScreen&&locked()){capture();return;}if(screen==3||screen==2){showGallery(false);return;}if(screen==1){requestCamera();return;}if(cameraScreen&&minimal){minimal=false;updateControls();return;}if(cameraScreen&&expanded){expanded=false;updateControls();return;}super.onBackPressed();}
     @Override protected void onResume(){super.onResume();if(updater!=null)updater.onResume();}
-    @Override protected void onStop(){super.onStop();if(cameraScreen){desiredTorch=false;disableTorchHardware();if(recording!=null){finalizing=true;recording.stop();recording=null;}counting=false;++countdownToken;updateControls();}if(player!=null)player.pause();}
-    @Override protected void onDestroy(){if(updater!=null)updater.close();stopCamera();stopPlayer();if(transformer!=null)transformer.cancel();try{manager.unregisterTorchCallback(torchCallback);}catch(Exception ignored){}io.shutdown();super.onDestroy();}
+    @Override protected void onStop(){super.onStop();if(cameraScreen){desiredTorch=false;disableTorchHardware();if(recording!=null){finalizing=true;recording.stop();recording=null;}counting=false;++countdownToken;updateControls();}if(player!=null)player.pause();if(studio!=null)studio.pause();}
+    @Override protected void onDestroy(){if(updater!=null)updater.close();closeStudio();stopCamera();stopPlayer();if(transformer!=null)transformer.cancel();try{manager.unregisterTorchCallback(torchCallback);}catch(Exception ignored){}io.shutdown();super.onDestroy();}
 }
