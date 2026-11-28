@@ -19,7 +19,7 @@ final class UpdateManager {
     final MainActivity a;
     final ExecutorService worker=Executors.newSingleThreadExecutor();
     final android.content.SharedPreferences prefs;
-    boolean checking=false,downloading=false,closed=false,permissionPending=false;
+    boolean checking=false,downloading=false,closed=false,permissionPending=false,checkedThisLaunch=false;
     long lastCheck=0;
     File apk;
     UpdateManager(MainActivity activity){a=activity;prefs=a.getSharedPreferences("updates",0);lastCheck=prefs.getLong("lastCheck",0);apk=new File(a.getCacheDir(),"updates/VCamera.apk");}
@@ -27,7 +27,7 @@ final class UpdateManager {
     void onResume(){
         if(closed)return;
         if(permissionPending&&a.getPackageManager().canRequestPackageInstalls()){permissionPending=false;install();return;}
-        if(System.currentTimeMillis()-lastCheck>30*60*1000L)check(false);
+        if(!checkedThisLaunch||System.currentTimeMillis()-lastCheck>60*1000L){checkedThisLaunch=true;check(false);}
     }
     long installedCode(){try{return a.getPackageManager().getPackageInfo(a.getPackageName(),0).getLongVersionCode();}catch(Exception e){return 0;}}
     String installedVersion(){try{return a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionName;}catch(Exception e){return "0";}}
@@ -36,7 +36,7 @@ final class UpdateManager {
     }
     HttpURLConnection connection(String url)throws Exception{
         URL u=new URL(url);if(!"https".equals(u.getProtocol()))throw new IOException("HTTPS required");
-        HttpURLConnection c=(HttpURLConnection)u.openConnection();c.setConnectTimeout(15000);c.setReadTimeout(30000);c.setRequestProperty("User-Agent","VCamera Android Updater");return c;
+        HttpURLConnection c=(HttpURLConnection)u.openConnection();c.setConnectTimeout(15000);c.setReadTimeout(30000);c.setRequestProperty("User-Agent","VCamera Android Updater");c.setUseCaches(false);return c;
     }
     void check(boolean manual){
         if(closed||checking||downloading)return;checking=true;
