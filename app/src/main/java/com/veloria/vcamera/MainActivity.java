@@ -119,9 +119,9 @@ public class MainActivity extends ComponentActivity {
             if(v.getVisibility()!=View.VISIBLE){v.setAlpha(0f);v.setTranslationX(slide?dp(18):0);v.setTranslationY(slide?0:dp(8));v.setVisibility(View.VISIBLE);}
             v.animate().alpha(1f).translationX(0).translationY(0).setDuration(220).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
         }else{
-            if(v.getVisibility()!=View.VISIBLE||prev==null){v.setVisibility(View.GONE);return;}
+            if(v.getVisibility()!=View.VISIBLE||prev==null){v.setVisibility(v==flip?View.INVISIBLE:View.GONE);return;}
             v.animate().alpha(0f).translationX(slide?dp(18):0).translationY(slide?0:dp(8)).setDuration(160).withEndAction(()->{
-                if(Boolean.FALSE.equals(visibilityTargets.get(v)))v.setVisibility(View.GONE);
+                if(Boolean.FALSE.equals(visibilityTargets.get(v)))v.setVisibility(v==flip?View.INVISIBLE:View.GONE);
             }).start();
         }
     }
