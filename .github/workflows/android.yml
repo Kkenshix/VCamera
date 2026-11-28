@@ -2,7 +2,6 @@ name: Android APK
 on:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: write
@@ -28,17 +27,17 @@ jobs:
         with:
           gradle-version: '8.11.1'
       - run: gradle --no-daemon :app:assembleDebug
-      - run: cp app/build/outputs/apk/debug/app-debug.apk VCamera-v1.0.apk
+      - run: cp app/build/outputs/apk/debug/app-debug.apk VCamera-v1.1.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: VCamera-v1.0
-          path: VCamera-v1.0.apk
-      - name: Publish v1.0
+          name: VCamera-v1.1
+          path: VCamera-v1.1.apk
+      - name: Publish v1.1
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v1.0 >/dev/null 2>&1; then
-            gh release upload v1.0 VCamera-v1.0.apk --clobber
+          if gh release view v1.1 >/dev/null 2>&1; then
+            gh release upload v1.1 VCamera-v1.1.apk --clobber
           else
-            gh release create v1.0 VCamera-v1.0.apk --target "$GITHUB_SHA" --title "VCamera v1.0" --notes "Installable debug-signed APK. Device-specific front-camera LED compatibility needs testing."
+            gh release create v1.1 VCamera-v1.1.apk --target "$GITHUB_SHA" --title "VCamera v1.1" --notes "Starts on rear camera. High-resolution preview and photo capture; optional concurrent flash mode. Debug-signed APK. Device testing required."
           fi

@@ -20,6 +20,7 @@ import androidx.activity.ComponentActivity;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.camera.core.*;
+import androidx.camera.core.resolutionselector.*;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.camera.video.*;
 import androidx.camera.view.PreviewView;
@@ -48,8 +49,8 @@ public class MainActivity extends ComponentActivity {
     Recording recording;
     CameraManager manager;
     String ledId;
-    boolean front=true, movie=true, torch=false, desiredTorch=false, minimal=false, expanded=false, cameraScreen=false, busy=false, counting=false, finalizing=false, exporting=false;
-    boolean concurrent=false, stabilize=false, sound=true;
+    boolean front=false, movie=true, torch=false, desiredTorch=false, minimal=false, expanded=false, cameraScreen=false, busy=false, counting=false, finalizing=false, exporting=false;
+    boolean concurrent=false, stabilize=false, sound=true, frontFlashCompatibility=false, forceConcurrent=false;
     int timer=0, fps=30, quality=1, bindGeneration=0, countdownToken=0;
     String ratio="9:16";
     float zoom=1f;
@@ -75,12 +76,12 @@ public class MainActivity extends ComponentActivity {
         main=ContextCompat.getMainExecutor(this);
         manager=(CameraManager)getSystemService(CAMERA_SERVICE);
         cameraPermission=registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(),r->{
-            if(granted(Manifest.permission.CAMERA)) showCamera(); else toast("Kamera izni gerekli.");
+            if(granted(Manifest.permission.CAMERA)) showCamera(); else {showGallery(false);toast("Kamera izni gerekli.");}
         });
         galleryPermission=registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(),r->showGallery(false));
         micPermission=registerForActivityResult(new ActivityResultContracts.RequestPermission(),r->{if(cameraScreen && movie && !busy) startCountdown();});
         pickVideo=registerForActivityResult(new ActivityResultContracts.OpenDocument(),u->{if(u!=null) openEditor(u);});
-        findLed(); showGallery(true);
+        findLed(); requestCamera();
     }
     boolean granted(String p){return ContextCompat.checkSelfPermission(this,p)==PackageManager.PERMISSION_GRANTED;}
     void findLed(){
@@ -176,16 +177,25 @@ public class MainActivity extends ComponentActivity {
         previewFrame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)sizePreview();});
         ScaleGestureDetector pinch=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){@Override public boolean onScale(ScaleGestureDetector d){if(camera!=null){setZoom(zoom*d.getScaleFactor());}return true;}});
         
-        GestureDetector restore=new GestureDetector(this,new GestureDetector.SimpleOnGestureListener(){@Override public boolean onDown(MotionEvent e){return true;}@Override public boolean onDoubleTap(MotionEvent e){if(minimal){minimal=false;updateControls();return true;}return false;}});
+        GestureDetector restore=new GestureDetector(this,new GestureDetector.SimpleOnGestureListener(){@Override public boolean onDown(MotionEvent e){return true;}@Override public boolean onDoubleTap(MotionEvent e){if(minimal){minimal=false;updateControls();return true;}return false;}
+            @Override public boolean onSingleTapConfirmed(MotionEvent e){
+                if(camera==null||minimal)return false;
+                try{
+                    MeteringPoint p=preview.getMeteringPointFactory().createPoint(e.getX(),e.getY());
+                    FocusMeteringAction action=new FocusMeteringAction.Builder(p,FocusMeteringAction.FLAG_AF|FocusMeteringAction.FLAG_AE).setAutoCancelDuration(3,TimeUnit.SECONDS).build();
+                    if(camera.getCameraInfo().isFocusMeteringSupported(action))camera.getCameraControl().startFocusAndMetering(action);
+                }catch(Exception ignored){}
+                return true;
+            }});
         preview.setOnTouchListener((v,e)->{pinch.onTouchEvent(e);restore.onTouchEvent(e);return true;});
         indicator=text("",20);indicator.setTypeface(null,Typeface.BOLD);place(root,indicator,Gravity.TOP|Gravity.CENTER_HORIZONTAL,12,22);
         controls=column();controls.setGravity(Gravity.CENTER);FrameLayout.LayoutParams cp=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);cp.setMargins(dp(12),0,dp(12),dp(24));root.addView(controls,cp);
-        modes=row();modes.setGravity(Gravity.CENTER);cell(modes,button("Galeri",()->{if(!locked())showGallery(false);}));cell(modes,button("Foto",()->setMode(false)));cell(modes,button("Video",()->setMode(true)));add(controls,modes);
+        modes=row();modes.setGravity(Gravity.CENTER);cell(modes,button("Galeri",()->{if(!locked())showGallery(true);}));cell(modes,button("Foto",()->setMode(false)));cell(modes,button("Video",()->setMode(true)));add(controls,modes);
         LinearLayout bottom=row();bottom.setGravity(Gravity.CENTER);
         flash=button("ϟ",this::toggleTorch);flash.setContentDescription("Fiziksel flaş aç / kapat");bottom.addView(flash,new LinearLayout.LayoutParams(dp(58),dp(58)));
         shutter=text("●",48);shutter.setContentDescription("Çek / durdur");GradientDrawable ring=bg(BLACK,100);ring.setStroke(dp(3),WHITE);shutter.setBackground(ring);shutter.setOnClickListener(v->capture());shutter.setOnLongClickListener(v->{minimal=!minimal;updateControls();return true;});
         LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(82),dp(82));sp.setMargins(dp(26),0,dp(26),0);bottom.addView(shutter,sp);
-        flip=button("⇄",()->{if(!locked()){front=!front;rebind();}});flip.setContentDescription("Ön arka kamera değiştir");bottom.addView(flip,new LinearLayout.LayoutParams(dp(58),dp(58)));
+        flip=button("⇄",()->{if(!locked()){front=!front;forceConcurrent=false;rebind();}});flip.setContentDescription("Ön arka kamera değiştir");bottom.addView(flip,new LinearLayout.LayoutParams(dp(58),dp(58)));
         add(controls,bottom);
         menu=button("⋯",()->{expanded=!expanded;updateControls();});menu.setContentDescription("Kontrolleri genişlet");place(root,menu,Gravity.RIGHT|Gravity.TOP,12,30);
         tools=column();tools.setBackground(bg(0xdd151515,26));tools.setPadding(dp(5),dp(5),dp(5),dp(5));
@@ -222,20 +232,26 @@ public class MainActivity extends ComponentActivity {
             try{
                 disableTorchHardware();provider.unbindAll();camera=null;torchCamera=null;concurrent=false;
                 CameraSelector selector=front?CameraSelector.DEFAULT_FRONT_CAMERA:CameraSelector.DEFAULT_BACK_CAMERA;
-                UseCaseGroup group=makeGroup();
-                if(front&&supportsConcurrent()){
-                    try{bindConcurrent(group); }catch(Exception e){provider.unbindAll();camera=null;torchCamera=null;concurrent=false;group=makeGroup();}
+                UseCaseGroup group=makeGroup(true);
+                if(front&&(frontFlashCompatibility||forceConcurrent)&&supportsConcurrent()){
+                    try{bindConcurrent(group); }catch(Exception e){provider.unbindAll();camera=null;torchCamera=null;concurrent=false;group=makeGroup(false);}
                 }
-                if(camera==null)camera=provider.bindToLifecycle(this,selector,group);
+                if(camera==null){try{camera=provider.bindToLifecycle(this,selector,group);}catch(Exception highResError){provider.unbindAll();camera=provider.bindToLifecycle(this,selector,makeGroup(false));}}
                 zoom=1f;if(zoomLabel!=null)zoomLabel.setText("1×");
                 busy=false;indicator.setText("");
                 if(desiredTorch)applyTorch(true,false);
             }catch(Exception e){busy=false;indicator.setText("Kamera açılamadı");toast("Bu ayar kombinasyonu desteklenmiyor. Çözünürlük/FPS ayarını değiştir.");}
         });
     }
-    UseCaseGroup makeGroup(){
+    UseCaseGroup makeGroup(boolean highResolution){
         int rot=preview.getDisplay()==null?Surface.ROTATION_0:preview.getDisplay().getRotation();
-        Preview p=new Preview.Builder().setTargetRotation(rot).build();p.setSurfaceProvider(preview.getSurfaceProvider());
+        Preview.Builder pb=new Preview.Builder().setTargetRotation(rot);
+        if(highResolution){
+            pb.setResolutionSelector(new ResolutionSelector.Builder()
+                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
+                .setResolutionStrategy(new ResolutionStrategy(new Size(1920,1080),ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build());
+        }
+        Preview p=pb.build();p.setSurfaceProvider(preview.getSurfaceProvider());
         UseCaseGroup.Builder b=new UseCaseGroup.Builder().addUseCase(p)
             .setViewPort(new ViewPort.Builder(aspect(),rot).setScaleType(ViewPort.FILL_CENTER).build());
         photo=null;video=null;
@@ -246,7 +262,9 @@ public class MainActivity extends ComponentActivity {
             if(stabilize)vb.setVideoStabilizationEnabled(true);
             video=vb.build();b.addUseCase(video);
         }else{
-            photo=new ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).setTargetRotation(rot).setFlashMode(ImageCapture.FLASH_MODE_OFF).build();b.addUseCase(photo);
+            ImageCapture.Builder ib=new ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).setTargetRotation(rot).setFlashMode(ImageCapture.FLASH_MODE_OFF);
+            if(highResolution)ib.setResolutionSelector(new ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY).build());
+            photo=ib.build();b.addUseCase(photo);
         }
         return b.build();
     }
@@ -254,7 +272,7 @@ public class MainActivity extends ComponentActivity {
         try{return !provider.getAvailableConcurrentCameraInfos().isEmpty();}catch(Exception e){return false;}
     }
     void bindConcurrent(UseCaseGroup group){
-        Preview back=new Preview.Builder().build();back.setSurfaceProvider(aux.getSurfaceProvider());
+        Preview back=new Preview.Builder().setResolutionSelector(new ResolutionSelector.Builder().setResolutionStrategy(new ResolutionStrategy(new Size(640,480),ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build()).build();back.setSurfaceProvider(aux.getSurfaceProvider());
         UseCaseGroup secondary=new UseCaseGroup.Builder().addUseCase(back).build();
         ConcurrentCamera both=provider.bindToLifecycle(Arrays.asList(
             new ConcurrentCamera.SingleCameraConfig(CameraSelector.DEFAULT_FRONT_CAMERA,group,this),
@@ -278,8 +296,8 @@ public class MainActivity extends ComponentActivity {
             if(ledId==null)throw new IllegalStateException("LED yok");
             manager.setTorchMode(ledId,on);torch=on;refreshFlash();
         }catch(Exception e){
-            if(on&&allowRebind&&!locked()&&supportsConcurrent()){rebind();return;}
-            torch=false;desiredTorch=false;refreshFlash();toast("Telefon ön kamera ile fiziksel LED'i aynı anda açmaya izin vermedi.");
+            if(on&&allowRebind&&!locked()&&supportsConcurrent()){forceConcurrent=true;rebind();return;}
+            torch=false;desiredTorch=false;refreshFlash();toast(on&&recording!=null?"Kayıt sırasında LED açılamadı. Ön kamera flaş uyumluluğunu ayarlardan açıp tekrar dene.":"Telefon ön kamera ile fiziksel LED'i aynı anda açmaya izin vermedi.");
         }
     }
     void disableTorchHardware(){
@@ -309,6 +327,7 @@ public class MainActivity extends ComponentActivity {
         add(panel,button("Çözünürlük · "+new String[]{"720p","1080p","4K"}[quality],()->{d.dismiss();choose("Çözünürlük",new String[]{"720p","1080p","4K"},quality,i->{quality=i;rebind();});}));
         add(panel,button("FPS · "+fps,()->{d.dismiss();choose("Kare hızı",new String[]{"24","30","60"},fps==24?0:fps==60?2:1,i->{fps=new int[]{24,30,60}[i];rebind();});}));
         add(panel,button("Sabitleme · "+(stabilize?"Açık":"Kapalı"),()->{d.dismiss();stabilize=!stabilize;rebind();}));
+        add(panel,button("Ön kamera flaş uyumluluğu · "+(frontFlashCompatibility?"Açık":"Kapalı"),()->{d.dismiss();frontFlashCompatibility=!frontFlashCompatibility;forceConcurrent=false;if(front)rebind();}));
         add(panel,button("Mikrofon · "+(sound?"Açık":"Kapalı"),()->{d.dismiss();sound=!sound;}));
         add(panel,button("Çekim oranı · "+ratio,()->{d.dismiss();chooseRatio();}));
         add(panel,button("Geri sayım · "+timer+" sn",()->{d.dismiss();chooseTimer();}));
@@ -353,7 +372,7 @@ public class MainActivity extends ComponentActivity {
     }
     void stopCamera(){
         cameraScreen=false;++bindGeneration;++countdownToken;counting=false;busy=false;
-        if(recording!=null){recording.stop();recording=null;}disableTorchHardware();desiredTorch=false;
+        if(recording!=null){recording.stop();recording=null;}disableTorchHardware();desiredTorch=false;forceConcurrent=false;
         if(provider!=null)try{provider.unbindAll();}catch(Exception ignored){}
         camera=null;torchCamera=null;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
