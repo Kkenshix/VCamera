@@ -47,7 +47,7 @@ final class UpdateManager {
                 HttpURLConnection c=connection(API);c.setRequestProperty("Accept","application/vnd.github+json");try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){out.write(b,0,n);if(out.size()>1000000)throw new IOException("response too large");}JSONObject release=new JSONObject(out.toString("UTF-8"));String t=release.getString("tag_name");if(newer(t,installedVersion())&&!release.optBoolean("draft")&&!release.optBoolean("prerelease")){JSONArray arr=release.getJSONArray("assets");for(int i=0;i<arr.length();i++){JSONObject item=arr.getJSONObject(i);String u=item.optString("browser_download_url");if(item.optString("name").equals("VCamera-"+t+".apk")&&u.equals(ASSETS+t+"/VCamera-"+t+".apk")){tag=t;url=u;digest=item.optString("digest","");break;}}}}finally{c.disconnect();}
             }catch(Exception e){error=e.getMessage();}
             final String t=tag,u=url,d=digest,err=error;
-            a.runOnUiThread(()->{checking=false;if(closed||a.isFinishing())return;if(err!=null){if(manual)toast("Güncelleme kontrolü başarısız.");return;}lastCheck=System.currentTimeMillis();prefs.edit().putLong("lastCheck",lastCheck).apply();if(t==null){if(manual)toast("Yeni sürüm bulunamadı.");return;}new AlertDialog.Builder(a).setTitle("VCamera "+t).setMessage("Yeni sürüm hazır. Mevcut uygulamayı silmeden güncellemek ister misin?").setNegativeButton("Sonra",null).setPositiveButton("Güncelle",(dlg,w)->download(u,d)).show();});
+            a.runOnUiThread(()->{checking=false;if(closed||a.isFinishing())return;if(err!=null){if(manual)toast("Güncelleme kontrolü başarısız.");return;}lastCheck=System.currentTimeMillis();prefs.edit().putLong("lastCheck",lastCheck).apply();if(t==null){if(manual)toast("Yeni sürüm bulunamadı.");return;}a.customDialog("VCamera "+t,"Yeni sürüm hazır. Mevcut uygulamayı silmeden güncellemek ister misin?",null,"Sonra",null,"Güncelle",()->download(u,d));});
         });
     }
     void download(String url,String digest){
@@ -69,7 +69,7 @@ final class UpdateManager {
     void install(){
         if(closed||!apk.exists())return;
         if(!a.getPackageManager().canRequestPackageInstalls()){
-            new AlertDialog.Builder(a).setTitle("Kurulum izni").setMessage("Android'in güncellemeyi kurabilmesi için VCamera'ya bu kaynaktan uygulama yükleme izni ver.").setNegativeButton("İptal",null).setPositiveButton("Ayarlara git",(d,w)->{permissionPending=true;try{a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+a.getPackageName())));}catch(Exception e){permissionPending=false;toast("Kurulum ayarı açılamadı.");}}).show();return;
+            a.customDialog("Kurulum izni","Android'in güncellemeyi kurabilmesi için VCamera'ya bu kaynaktan uygulama yükleme izni ver.",null,"İptal",null,"Ayarlara git",()->{permissionPending=true;try{a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+a.getPackageName())));}catch(Exception e){permissionPending=false;toast("Kurulum ayarı açılamadı.");}});return;
         }
         try{Uri uri=FileProvider.getUriForFile(a,a.getPackageName()+".updates",apk);Intent intent=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);a.startActivity(intent);}catch(Exception e){toast("Android kurulum ekranı açılamadı.");}
     }

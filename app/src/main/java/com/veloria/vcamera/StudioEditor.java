@@ -65,7 +65,7 @@ final class StudioEditor {
     void update(){if(timeLabel==null)return;timeLabel.setText(MainActivity.format(position)+" / "+MainActivity.format(duration));info.setText(MainActivity.format(start)+" – "+MainActivity.format(end)+"  •  "+MainActivity.format(Math.max(0,end-start)));if(timeline!=null)timeline.invalidate();}
     void precise(boolean isStart){
         if(duration<=0)return;EditText input=new EditText(a);input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);input.setText(String.format(Locale.US,"%.3f",(isStart?start:end)/1000.0));input.setSelectAllOnFocus(true);
-        AlertDialog dialog=new AlertDialog.Builder(a).setTitle((isStart?"Başlangıç":"Bitiş")+" (saniye)").setView(input).setPositiveButton("Uygula",(d,w)->{try{long p=Math.round(Double.parseDouble(input.getText().toString().replace(',','.'))*1000);if(isStart)start=Math.max(0,Math.min(end-1,p));else end=Math.max(start+1,Math.min(duration,p));seek(isStart?start:end);}catch(Exception e){a.toast("Geçerli süre gir.");}}).setNegativeButton("İptal",null).create();a.showAnimatedDialog(dialog);
+        input.setTextColor(0xffffffff);input.setBackground(a.bg(0xff252525,14));input.setPadding(dp(12),dp(10),dp(12),dp(10));a.customDialog((isStart?"Başlangıç":"Bitiş")+" (saniye)",null,input,"İptal",null,"Uygula",()->{try{long p=Math.round(Double.parseDouble(input.getText().toString().replace(',','.'))*1000);if(isStart)start=Math.max(0,Math.min(end-1,p));else end=Math.max(start+1,Math.min(duration,p));seek(isStart?start:end);}catch(Exception e){a.toast("Geçerli süre gir.");}});
     }
     void snapshot(){ArrayList<MainActivity.Segment> copy=new ArrayList<>();for(MainActivity.Segment c:clips)copy.add(new MainActivity.Segment(c.start,c.end));undo.push(copy);if(undo.size()>30)undo.removeLast();}
     void undo(){if(undo.isEmpty()){a.toast("Geri alınacak parça işlemi yok.");return;}clips.clear();clips.addAll(undo.pop());renderClips();}
@@ -96,7 +96,7 @@ final class StudioEditor {
     void color(){
         LinearLayout panel=a.column();panel.setPadding(dp(18),dp(12),dp(18),dp(12));
         for(int i=0;i<2;i++){final int kind=i;TextView label=a.text(i==0?"Parlaklık":"Kontrast",14);a.add(panel,label);SeekBar bar=new SeekBar(a);bar.setMax(200);bar.setProgress(100+Math.round(100*(i==0?brightness:contrast)));a.add(panel,bar);bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar b,int p,boolean from){if(from){float value=(p-100)/100f;if(kind==0)brightness=value;else contrast=value;}}public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){applyEffects();}});}
-        AlertDialog dialog=new AlertDialog.Builder(a).setTitle("Renk düzenle").setView(panel).setNeutralButton("Sıfırla",(d,w)->{brightness=contrast=0;applyEffects();}).setPositiveButton("Tamam",(d,w)->applyEffects()).create();a.showAnimatedDialog(dialog);
+        a.customDialog("Renk düzenle",null,panel,"Sıfırla",()->{brightness=contrast=0;applyEffects();},"Tamam",this::applyEffects);
     }
     void export(){if(duration<=0)return;ArrayList<MainActivity.Segment> out=new ArrayList<>();for(MainActivity.Segment c:clips)out.add(new MainActivity.Segment(c.start,c.end));if(out.isEmpty()&&end>start)out.add(new MainActivity.Segment(start,end));if(out.isEmpty())return;pause();a.export(source,out,effects(true),mute,height);}
     void loadFrames(){
