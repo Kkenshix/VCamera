@@ -47,7 +47,7 @@ public class MainActivity extends ComponentActivity {
     View focusMark; boolean recordControlsHidden=false; final Runnable hideRecordingControls=()->setRecordingControlsHidden(true); final Runnable hideFocus=()->{if(focusMark!=null)focusMark.setVisibility(View.GONE);};
     TextView shutter, flash, indicator, zoomLabel, zoomHud, menu, flip, galleryButton, photoMode, videoMode, wideButton, normalButton, teleButton;
     LinearLayout topBar, lensBar;
-    CameraInfo wideInfo; String widePhysicalId; float wideBase=1f, pendingZoom=1f, mainMin=1f, mainMax=8f; boolean wideFailed=false;
+    CameraInfo wideInfo; String widePhysicalId,wideParentId; String lensError=""; final Set<String> rejectedWide=new HashSet<>(); float wideBase=1f, pendingZoom=1f, mainMin=1f, mainMax=8f; boolean wideFailed=false;
     ZoomDial zoomDial; boolean dialOpening=false; final Runnable hideDial=()->dismissDial();
     List<Media> galleryItems=new ArrayList<>(); int photoIndex=-1; FrameLayout photoStage; ImageView photoImage; TextView photoCount; boolean photoMoving=false; boolean wideActive=false, preserveZoom=false;
     ValueAnimator zoomAnimator; boolean hudAnimatingIn=false;
@@ -319,7 +319,7 @@ public class MainActivity extends ComponentActivity {
         TextView aspectButton=iconButton("▣","Çekim oranı",this::chooseRatio);addTopIcon(aspectButton);topBar.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         menu=iconButton("⋯","Kontrolleri genişlet",()->{expanded=!expanded;updateControls();});addTopIcon(menu);topBar.setPadding(dp(14),0,dp(14),0);
         lensBar=row();lensBar.setGravity(Gravity.CENTER);lensBar.setBackground(bg(0x55000000,24));
-        wideButton=iconButton("0.5×","Ultra geniş kamera",()->smoothZoom(widestZoom()));normalButton=iconButton("1×","Normal kamera",()->smoothZoom(1f));teleButton=iconButton("2×","2 kat yakınlaştır",()->smoothZoom(2f));
+        wideButton=iconButton("0.5×","Ultra geniş kamera",this::requestWide);normalButton=iconButton("1×","Normal kamera",()->smoothZoom(1f));teleButton=iconButton("2×","2 kat yakınlaştır",()->smoothZoom(2f));
         for(TextView v:new TextView[]{wideButton,normalButton,teleButton}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(36),dp(34));lp.setMargins(dp(0),0,dp(0),0);lensBar.addView(v,lp);v.setOnLongClickListener(view->{showDial();return true;});v.setOnTouchListener(new View.OnTouchListener(){float x;boolean drag=false;public boolean onTouch(View view,MotionEvent e){if(e.getActionMasked()==MotionEvent.ACTION_DOWN){x=e.getRawX();drag=false;return false;}if(e.getActionMasked()==MotionEvent.ACTION_MOVE&&Math.abs(e.getRawX()-x)>dp(7)){drag=true;view.cancelLongPress();showDial();dialDrag(e.getRawX()-x);x=e.getRawX();return true;}if(e.getActionMasked()==MotionEvent.ACTION_UP&&drag){view.setPressed(false);showDial();return true;}return false;}});}
         LinearLayout.LayoutParams lensParams=new LinearLayout.LayoutParams(-2,dp(38));lensParams.gravity=Gravity.CENTER_HORIZONTAL;lensParams.bottomMargin=dp(8);controls.addView(lensBar,lensParams);
         zoomHud=text("",18);zoomHud.setTypeface(null,Typeface.BOLD);zoomHud.setIncludeFontPadding(false);
@@ -331,7 +331,7 @@ public class MainActivity extends ComponentActivity {
         leftControls.addView(galleryButton,new LinearLayout.LayoutParams(dp(48),dp(48)));bottom.addView(leftControls,new LinearLayout.LayoutParams(dp(92),dp(48)));bottom.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));loadGalleryThumbnail(galleryButton);
         shutter=text("",42);shutter.setContentDescription("Çek / durdur");shutter.setOnClickListener(v->capture());pressMotion(shutter);shutter.setOnLongClickListener(v->{minimal=!minimal;updateControls();return true;});
         LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(72),dp(72));bottom.addView(shutter,sp);bottom.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
-        flip=iconButton("↻","Ön arka kamera değiştir",()->{if(!locked()){front=!front;forceConcurrent=false;wideFailed=false;wideActive=false;preserveZoom=false;rebind();}});LinearLayout rightControls=row();rightControls.setGravity(Gravity.CENTER_VERTICAL|Gravity.RIGHT);
+        flip=iconButton("↻","Ön arka kamera değiştir",()->{if(!locked()){front=!front;forceConcurrent=false;wideFailed=false;rejectedWide.clear();lensError="";wideActive=false;preserveZoom=false;rebind();}});LinearLayout rightControls=row();rightControls.setGravity(Gravity.CENTER_VERTICAL|Gravity.RIGHT);
         flash=iconButton("ϟ","Fiziksel flaş",this::toggleTorch);flash.setTextSize(23);rightControls.addView(flash,new LinearLayout.LayoutParams(dp(40),dp(40)));View flashGap=new View(this);rightControls.addView(flashGap,new LinearLayout.LayoutParams(dp(4),1));rightControls.addView(flip,new LinearLayout.LayoutParams(dp(48),dp(48)));bottom.addView(rightControls,new LinearLayout.LayoutParams(dp(92),dp(48)));
         add(controls,bottom);
         modes=row();modes.setGravity(Gravity.CENTER);modes.setBackgroundColor(BLACK);
@@ -430,24 +430,25 @@ public class MainActivity extends ComponentActivity {
         if(ratio.equals("Tam ekran")){int w=previewFrame==null?0:previewFrame.getWidth(),h=previewFrame==null?0:previewFrame.getHeight();return w>0&&h>0?new Rational(w,h):new Rational(9,20);}
         String[] s=ratio.split(":");return new Rational(Integer.parseInt(s[0]),Integer.parseInt(s[1]));
     }
-    void setMode(boolean v){if(!locked()&&movie!=v){wideFailed=false;movie=v;if(movie&&ratio.equals("3:4"))ratio="9:16";else if(!movie&&ratio.equals("9:16"))ratio="3:4";preserveZoom=true;pendingZoom=zoom;rebind();updateControls();}}
+    void setMode(boolean v){if(!locked()&&movie!=v){wideFailed=false;rejectedWide.clear();lensError="";movie=v;if(movie&&ratio.equals("3:4"))ratio="9:16";else if(!movie&&ratio.equals("9:16"))ratio="3:4";preserveZoom=true;pendingZoom=zoom;rebind();updateControls();}}
     void rebind(){
         if(!cameraScreen||provider==null)return;
         int gen=++bindGeneration;busy=true;sizePreview();indicator.setText("…");preview.animate().cancel();preview.animate().alpha(.18f).setDuration(90).start();
         preview.post(()->{
             if(gen!=bindGeneration||!cameraScreen)return;
             try{
-                disableTorchHardware();provider.unbindAll();camera=null;torchCamera=null;concurrent=false;
+                disableTorchHardware();if(camera!=null)camera.getCameraInfo().getZoomState().removeObservers(this);provider.unbindAll();camera=null;torchCamera=null;concurrent=false;
                 discoverWide();if(wideActive&&wideInfo==null&&widePhysicalId==null)wideActive=false;
-                CameraSelector selector=front?CameraSelector.DEFAULT_FRONT_CAMERA:wideActive&&wideInfo!=null?new CameraSelector.Builder().addCameraFilter(list->{List<CameraInfo> out=new ArrayList<>();for(CameraInfo info:list)if(Camera2CameraInfo.from(info).getCameraId().equals(Camera2CameraInfo.from(wideInfo).getCameraId()))out.add(info);return out;}).build():CameraSelector.DEFAULT_BACK_CAMERA;
+                CameraSelector selector=front?CameraSelector.DEFAULT_FRONT_CAMERA:wideActive?wideSelector():CameraSelector.DEFAULT_BACK_CAMERA;
                 UseCaseGroup group=makeGroup(true);
                 if(front&&(frontFlashCompatibility||forceConcurrent)&&supportsConcurrent()){
                     try{bindConcurrent(group); }catch(Exception e){provider.unbindAll();camera=null;torchCamera=null;concurrent=false;group=makeGroup(false);}
                 }
                 if(camera==null){try{camera=provider.bindToLifecycle(this,selector,group);}catch(Exception highResError){provider.unbindAll();camera=provider.bindToLifecycle(this,selector,makeGroup(false));}}
                 float requested=preserveZoom?pendingZoom:(wideActive?wideBase:1f);boolean show=preserveZoom;preserveZoom=false;busy=false;indicator.setText("");if(!wideActive&&!front){ZoomState nativeState=camera.getCameraInfo().getZoomState().getValue();if(nativeState!=null){mainMin=nativeState.getMinZoomRatio();mainMax=nativeState.getMaxZoomRatio();}}applyZoom(requested,show);if(!show)resetZoomHud();refreshLensButtons();
+                androidx.camera.core.Camera bound=camera;bound.getCameraInfo().getZoomState().observe(this,state->{if(camera!=bound||state==null)return;if(!front&&!wideActive){mainMin=state.getMinZoomRatio();mainMax=state.getMaxZoomRatio();}refreshLensButtons();});
                 if(desiredTorch)applyTorch(true,false);preview.animate().alpha(1f).setDuration(250).start();
-            }catch(Exception e){preview.animate().alpha(1f).setDuration(180).start();busy=false;if(wideActive){wideFailed=true;wideActive=false;preserveZoom=false;toast("Ultra geniş lens bu modda açılamadı.");rebind();return;}indicator.setText("Kamera açılamadı");toast("Bu ayar kombinasyonu desteklenmiyor. Çözünürlük/FPS ayarını değiştir.");}
+            }catch(Exception e){preview.animate().alpha(1f).setDuration(180).start();busy=false;if(wideActive){lensError=e.getClass().getSimpleName()+": "+String.valueOf(e.getMessage());rejectedWide.add(wideKey());discoverWide();if(separateWide()){pendingZoom=wideBase;preserveZoom=true;rebind();return;}wideFailed=true;wideActive=false;preserveZoom=false;toast("Ultra geniş lens açılamadı. Lens uyumluluğu raporunu kontrol et.");rebind();return;}indicator.setText("Kamera açılamadı");toast("Bu ayar kombinasyonu desteklenmiyor. Çözünürlük/FPS ayarını değiştir.");}
         });
     }
     UseCaseGroup makeGroup(boolean highResolution){
@@ -458,7 +459,7 @@ public class MainActivity extends ComponentActivity {
                 .setAspectRatioStrategy(movie?AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY:AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                 .setResolutionStrategy(new ResolutionStrategy((movie?new Size(1920,1080):new Size(1440,1080)),ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build());
         }
-        if(wideActive&&wideInfo==null&&widePhysicalId!=null)new Camera2Interop.Extender<>(pb).setPhysicalCameraId(widePhysicalId);
+        
         Preview p=pb.build();p.setSurfaceProvider(preview.getSurfaceProvider());
         UseCaseGroup.Builder b=new UseCaseGroup.Builder().addUseCase(p)
             .setViewPort(new ViewPort.Builder(aspect(),rot).setScaleType(ViewPort.FILL_CENTER).build());
@@ -468,12 +469,12 @@ public class MainActivity extends ComponentActivity {
             Recorder recorder=new Recorder.Builder().setQualitySelector(QualitySelector.from(q,FallbackStrategy.lowerQualityOrHigherThan(q))).build();
             VideoCapture.Builder<Recorder> vb=new VideoCapture.Builder<>(recorder).setTargetRotation(rot).setTargetFrameRate(new Range<>(fps,fps));
             if(stabilize)vb.setVideoStabilizationEnabled(true);
-            if(wideActive&&wideInfo==null&&widePhysicalId!=null)new Camera2Interop.Extender<>(vb).setPhysicalCameraId(widePhysicalId);
+            
             video=vb.build();b.addUseCase(video);
         }else{
             ImageCapture.Builder ib=new ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).setTargetRotation(rot).setFlashMode(ImageCapture.FLASH_MODE_OFF);
             if(highResolution)ib.setResolutionSelector(new ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY).build());
-            if(wideActive&&wideInfo==null&&widePhysicalId!=null)new Camera2Interop.Extender<>(ib).setPhysicalCameraId(widePhysicalId);
+            
             photo=ib.build();b.addUseCase(photo);
         }
         return b.build();
@@ -516,25 +517,55 @@ public class MainActivity extends ComponentActivity {
         torch=false;refreshFlash();
     }
     float lensMetric(CameraInfo info){
-        try{Camera2CameraInfo c=Camera2CameraInfo.from(info);float[] f=c.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);android.util.SizeF size=c.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);return f==null||f.length==0||size==null?Float.NaN:(float)(f[0]/Math.hypot(size.getWidth(),size.getHeight()));}catch(Exception e){return Float.NaN;}
+        try{return physicalMetric(Camera2CameraInfo.from(info).getCameraId());}catch(Exception e){return Float.NaN;}
     }
     float physicalMetric(String id){
-        try{CameraCharacteristics c=manager.getCameraCharacteristics(id);float[] f=c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);SizeF size=c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);return f==null||f.length==0||size==null?Float.NaN:(float)(f[0]/Math.hypot(size.getWidth(),size.getHeight()));}catch(Exception e){return Float.NaN;}
+        try{CameraCharacteristics c=manager.getCameraCharacteristics(id);float[] f=c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);SizeF size=c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);if(f==null||f.length==0||size==null)return Float.NaN;float focal=f[0];for(float v:f)if(v>0)focal=Math.min(focal,v);return (float)(focal/Math.hypot(size.getWidth(),size.getHeight()));}catch(Exception e){return Float.NaN;}
+    }
+    String wideKey(){return wideInfo!=null?"logical:"+Camera2CameraInfo.from(wideInfo).getCameraId():"physical:"+wideParentId+":"+widePhysicalId;}
+    CameraSelector wideSelector(){
+        final String id=wideInfo!=null?Camera2CameraInfo.from(wideInfo).getCameraId():wideParentId;
+        CameraSelector.Builder b=new CameraSelector.Builder().requireLensFacing(CameraSelector.LENS_FACING_BACK).addCameraFilter(list->{List<CameraInfo> out=new ArrayList<>();for(CameraInfo info:list)if(Camera2CameraInfo.from(info).getCameraId().equals(id))out.add(info);return out;});
+        if(wideInfo==null&&widePhysicalId!=null)b.setPhysicalCameraId(widePhysicalId);
+        return b.build();
     }
     void discoverWide(){
-        wideInfo=null;widePhysicalId=null;wideBase=1f;
+        wideInfo=null;widePhysicalId=null;wideParentId=null;wideBase=1f;
         if(provider==null||front||wideFailed)return;
         try{
             List<CameraInfo> backs=CameraSelector.DEFAULT_BACK_CAMERA.filter(provider.getAvailableCameraInfos());if(backs.isEmpty())return;
-            CameraInfo primary=backs.get(0);float normal=lensMetric(primary);if(!Float.isFinite(normal)||normal<=0)return;
-            String id=Camera2CameraInfo.from(primary).getCameraId();
-            for(CameraInfo info:backs){if(Camera2CameraInfo.from(info).getCameraId().equals(id))continue;float scale=lensMetric(info)/normal;if(Float.isFinite(scale)&&scale<.85f&&scale<wideBase){wideInfo=info;wideBase=scale;}}
-            for(String physical:manager.getCameraCharacteristics(id).getPhysicalCameraIds()){float scale=physicalMetric(physical)/normal;if(wideInfo==null&&Float.isFinite(scale)&&scale<.85f&&scale<wideBase){widePhysicalId=physical;wideBase=scale;}}
-        }catch(Exception ignored){}
+            CameraInfo primary=backs.get(0);String primaryId=Camera2CameraInfo.from(primary).getCameraId();
+            float normal=lensMetric(primary);
+            // A logical camera may publish the focal length of its wide child rather than its main lens.
+            // Its native zoom is preferred below; compare alternate lenses against the default focal length.
+            if(!Float.isFinite(normal)||normal<=0)return;
+            for(CameraInfo info:backs){
+                String id=Camera2CameraInfo.from(info).getCameraId();if(id.equals(primaryId)||rejectedWide.contains("logical:"+id))continue;
+                float scale=lensMetric(info)/normal;
+                if(Float.isFinite(scale)&&scale>=.25f&&scale<.90f&&scale<wideBase){wideInfo=info;wideBase=scale;}
+            }
+            for(CameraInfo parent:backs){
+                String id=Camera2CameraInfo.from(parent).getCameraId();
+                for(String physical:manager.getCameraCharacteristics(id).getPhysicalCameraIds()){
+                    if(rejectedWide.contains("physical:"+id+":"+physical))continue;
+                    float scale=physicalMetric(physical)/normal;
+                    if(Float.isFinite(scale)&&scale>=.25f&&scale<.90f&&scale<wideBase){wideInfo=null;wideParentId=id;widePhysicalId=physical;wideBase=scale;}
+                }
+            }
+        }catch(Exception e){lensError=e.getClass().getSimpleName()+": "+String.valueOf(e.getMessage());}
     }
     boolean separateWide(){return wideInfo!=null||widePhysicalId!=null;}
     float nativeMin(){ZoomState z=camera==null?null:camera.getCameraInfo().getZoomState().getValue();return z==null?1f:z.getMinZoomRatio();}
-    float widestZoom(){if(camera==null)return 1f;if(front)return nativeMin();return wideActive?Math.min(wideBase,mainMin):Math.min(nativeMin(),separateWide()?wideBase:1f);}
+    float widestZoom(){if(camera==null)return 1f;if(front)return nativeMin();return wideActive?wideBase:Math.min(nativeMin(),separateWide()?wideBase:1f);}
+    void requestWide(){
+        if(front||busy||camera==null)return;
+        if(wideActive){applyZoom(wideBase,true);return;}
+        if(nativeMin()<.95f){smoothZoom(nativeMin());return;}
+        if(recording!=null){toast("Lens değiştirmek için kaydı durdur.");return;}
+        if(wideFailed){wideFailed=false;rejectedWide.clear();}
+        discoverWide();if(separateWide()){wideActive=true;pendingZoom=wideBase;preserveZoom=true;rebind();return;}
+        toast("Android ultra geniş lensi VCamera'ya açmıyor. Lens raporunu kontrol et.");showLensInfo();
+    }
     float maximumZoom(){ZoomState z=camera==null?null:camera.getCameraInfo().getZoomState().getValue();if(z==null)return 1f;return Math.min(100f,wideActive&&recording==null?Math.max(mainMax,z.getMaxZoomRatio()*wideBase):z.getMaxZoomRatio()*(wideActive?wideBase:1f));}
     void showDial(){
         if(zoomDial==null||!cameraScreen)return;handler.removeCallbacks(hideDial);
@@ -546,20 +577,20 @@ public class MainActivity extends ComponentActivity {
     }
     void dialDrag(float dx){if(camera==null||busy)return;if(zoomAnimator!=null)zoomAnimator.cancel();float value=(float)(zoom*Math.exp(-dx/dp(118)));setZoom(Math.max(widestZoom(),Math.min(maximumZoom(),value)));showDial();}
     void refreshLensButtons(){
-        if(wideButton==null)return;float min=widestZoom();wideButton.setVisibility(!front&&min<.95f?View.VISIBLE:View.GONE);
-        wideButton.setText(String.format(Locale.US,"%.1f",min));wideButton.setTextSize(15);
+        if(wideButton==null)return;float min=widestZoom();wideButton.setVisibility(!front?View.VISIBLE:View.GONE);
+        wideButton.setText("0.5×");wideButton.setContentDescription(min<.95f?"Ultra geniş kamera":"Ultra geniş kamerayı dene; desteklenmiyorsa lens raporu");wideButton.setTextSize(15);
         normalButton.setTextSize(15);teleButton.setTextSize(15);
-        for(TextView v:new TextView[]{wideButton,normalButton,teleButton}){boolean selected=v==wideButton?zoom<.95f:v==normalButton?zoom>=.95f&&zoom<1.5f:zoom>=1.5f;v.setTextColor(selected?BLACK:WHITE);v.setBackground(bg(selected?0xff555555:Color.TRANSPARENT,24));v.setTextColor(WHITE);}
+        for(TextView v:new TextView[]{wideButton,normalButton,teleButton}){boolean selected=v==wideButton?zoom<.95f:v==normalButton?zoom>=.95f&&zoom<1.5f:zoom>=1.5f;v.setTextColor(selected?BLACK:WHITE);v.setBackground(bg(selected?0xff555555:Color.TRANSPARENT,24));v.setTextColor(v==wideButton&&min>=.95f?0xff888888:WHITE);}
     }
     void smoothZoom(float target){
         if(camera==null||busy)return;
-        if(!front&&separateWide()&&((!wideActive&&target<nativeMin()-.04f)||(wideActive&&target>=1f))){setZoom(target);return;}
+        if(!front&&separateWide()&&((!wideActive&&nativeMin()>=.95f&&target<nativeMin()-.04f)||(wideActive&&target>=1f))){setZoom(target);return;}
         if(zoomAnimator!=null)zoomAnimator.cancel();zoomAnimator=ValueAnimator.ofFloat(zoom,target);zoomAnimator.setDuration(300);zoomAnimator.setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f));zoomAnimator.addUpdateListener(a->setZoom((float)a.getAnimatedValue()));zoomAnimator.start();
     }
     void setZoom(float value){
         if(camera==null||busy)return;value=Math.min(100f,value);
         if(!front&&separateWide()&&!locked()){
-            if(!wideActive&&value<nativeMin()-.04f){wideActive=true;pendingZoom=Math.max(wideBase,value);preserveZoom=true;rebind();return;}
+            if(!wideActive&&nativeMin()>=.95f&&value<nativeMin()-.04f){wideActive=true;pendingZoom=Math.max(wideBase,value);preserveZoom=true;rebind();return;}
             if(wideActive&&value>=1f){wideActive=false;pendingZoom=value;preserveZoom=true;rebind();return;}
         }
         applyZoom(value,true);
@@ -629,12 +660,23 @@ public class MainActivity extends ComponentActivity {
         add(panel,button("Geri sayım · "+timer+" sn",()->{d.dismiss();chooseTimer();}));
         add(panel,button("Lens uyumluluğu",()->{d.dismiss();showLensInfo();}));add(panel,button("Güncellemeleri kontrol et",()->{d.dismiss();updater.check(true);}));add(panel,dialogAction("Kapat",false,d::dismiss));presentDialog(d,panel);
     }
+    void appendLens(StringBuilder info,String id,String prefix){
+        try{CameraCharacteristics c=manager.getCameraCharacteristics(id);info.append(prefix).append(id).append(" | ").append(Arrays.toString(c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS))).append(" mm");
+            info.append(" | sensör ").append(c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE));
+            if(Build.VERSION.SDK_INT>=30)info.append(" | zoom ").append(c.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE));
+            info.append(" | facing ").append(c.get(CameraCharacteristics.LENS_FACING)).append("\n");
+        }catch(Exception e){info.append(prefix).append(id).append(" | ").append(e.getClass().getSimpleName()).append("\n");}
+    }
     void showLensInfo(){
-        StringBuilder info=new StringBuilder();
-        try{for(String id:manager.getCameraIdList()){CameraCharacteristics c=manager.getCameraCharacteristics(id);if(!Objects.equals(c.get(CameraCharacteristics.LENS_FACING),CameraCharacteristics.LENS_FACING_BACK))continue;info.append("Arka kamera ").append(id).append("  •  ").append(Arrays.toString(c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS))).append(" mm\n");if(Build.VERSION.SDK_INT>=30)info.append("Zoom: ").append(c.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)).append("\n");info.append("Fiziksel lensler: ").append(c.getPhysicalCameraIds()).append("\n\n");}}catch(Exception e){info.append("Lens bilgisi okunamadı.\n");}
-        info.append("VCamera minimum: ").append(String.format(Locale.US,"%.2f×",widestZoom()));
-        if(!separateWide()&&widestZoom()>=.95f)info.append("\nUltra geniş lens Android API üzerinden kullanılamıyor.");
-        customDialog("Lens uyumluluğu",info.toString(),null,null,null,"Kapat",null);
+        StringBuilder info=new StringBuilder();info.append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append(" | Android ").append(Build.VERSION.RELEASE).append(" | VCamera ").append(updater.installedVersion()).append("\n\n");
+        try{
+            info.append("Camera2 lensleri:\n");
+            for(String id:manager.getCameraIdList()){CameraCharacteristics c=manager.getCameraCharacteristics(id);appendLens(info,id,"ID ");for(String physical:c.getPhysicalCameraIds())appendLens(info,physical,"  fiziksel ");}
+            info.append("\nCameraX lensleri:\n");if(provider!=null)for(CameraInfo ci:provider.getAvailableCameraInfos()){ZoomState z=ci.getZoomState().getValue();info.append(Camera2CameraInfo.from(ci).getCameraId()).append(" | zoom ").append(z==null?"?":z.getMinZoomRatio()+"–"+z.getMaxZoomRatio()).append("\n");}
+        }catch(Exception e){info.append(e.getClass().getSimpleName()).append(": ").append(e.getMessage()).append("\n");}
+        info.append("\nAktif minimum: ").append(nativeMin()).append("\nGeniş aday: ").append(separateWide()?wideKey()+" / "+wideBase:"yok").append("\nReddedilen: ").append(rejectedWide).append("\nHata: ").append(lensError);
+        if(!separateWide()&&nativeMin()>=.95f)info.append("\nUltra geniş lens uygulamaya sunulmuyor olabilir.");
+        String report=info.toString();customDialog("Lens uyumluluğu",report,null,"Kopyala",()->{android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);clipboard.setPrimaryClip(ClipData.newPlainText("VCamera lens raporu",report));toast("Lens raporu kopyalandı.");},"Kapat",null);
     }
     void capture(){
         if(recording!=null){Recording r=recording;recording=null;finalizing=true;r.stop();setRecordingControlsHidden(false);updateControls();return;}
@@ -676,7 +718,7 @@ public class MainActivity extends ComponentActivity {
     void stopCamera(){
         cameraScreen=false;handler.removeCallbacks(hideRecordingControls);handler.removeCallbacks(hideFocus);recordControlsHidden=false;if(zoomAnimator!=null)zoomAnimator.cancel();handler.removeCallbacks(hideDial);if(zoomDial!=null){zoomDial.animate().cancel();zoomDial.setVisibility(View.GONE);}resetZoomHud();++bindGeneration;++countdownToken;counting=false;busy=false;
         if(recording!=null){recording.stop();recording=null;}disableTorchHardware();desiredTorch=false;forceConcurrent=false;
-        if(provider!=null)try{provider.unbindAll();}catch(Exception ignored){}
+        if(camera!=null)camera.getCameraInfo().getZoomState().removeObservers(this);if(provider!=null)try{provider.unbindAll();}catch(Exception ignored){}
         camera=null;torchCamera=null;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     void stopPlayer(){if(player!=null){player.stopPlayback();player=null;}}
