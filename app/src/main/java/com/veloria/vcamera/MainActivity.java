@@ -44,6 +44,7 @@ public class MainActivity extends ComponentActivity {
     Executor main;
     FrameLayout root, previewFrame;
     LinearLayout controls, tools, modes;
+    View focusMark; boolean recordControlsHidden=false; final Runnable hideRecordingControls=()->setRecordingControlsHidden(true); final Runnable hideFocus=()->{if(focusMark!=null)focusMark.setVisibility(View.GONE);};
     TextView shutter, flash, indicator, zoomLabel, zoomHud, menu, flip, galleryButton, photoMode, videoMode, wideButton, normalButton, teleButton;
     LinearLayout topBar, lensBar;
     CameraInfo wideInfo; String widePhysicalId; float wideBase=1f, pendingZoom=1f, mainMin=1f, mainMax=8f; boolean wideFailed=false;
@@ -163,18 +164,23 @@ public class MainActivity extends ComponentActivity {
     void add(LinearLayout l,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,dp(5),0,dp(5));l.addView(v,p);}
     void cell(LinearLayout l,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(dp(4),0,dp(4),0);l.addView(v,p);}
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
-    void fullscreen(boolean immersive){
-        getWindow().getDecorView().setSystemUiVisibility(immersive?
-            View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY:0);
-        getWindow().setStatusBarColor(BLACK);getWindow().setNavigationBarColor(BLACK);
-        if(Build.VERSION.SDK_INT>=30)getWindow().setDecorFitsSystemWindows(!immersive);
+    void fullscreen(boolean cameraMode){
+        Window window=getWindow();
+        window.getDecorView().setSystemUiVisibility(cameraMode?View.SYSTEM_UI_FLAG_FULLSCREEN:0);
+        window.setStatusBarColor(BLACK);window.setNavigationBarColor(BLACK);
+        if(Build.VERSION.SDK_INT>=30){
+            window.setDecorFitsSystemWindows(false);
+            WindowInsetsController controller=window.getInsetsController();
+            if(controller!=null){controller.show(WindowInsets.Type.navigationBars());if(cameraMode)controller.hide(WindowInsets.Type.statusBars());else controller.show(WindowInsets.Type.statusBars());}
+        }else window.getDecorView().setSystemUiVisibility(cameraMode?View.SYSTEM_UI_FLAG_FULLSCREEN:0);
     }
-    void base(boolean immersive){
-        fullscreen(immersive);root=new FrameLayout(this);root.setBackgroundColor(BLACK);
-        setContentView(root);enter(root,6,240);
-        if(Build.VERSION.SDK_INT>=30 && !immersive)root.setOnApplyWindowInsetsListener((v,i)->{
-            android.graphics.Insets a=i.getInsets(WindowInsets.Type.systemBars());v.setPadding(a.left,a.top,a.right,a.bottom);return i;
+    void base(boolean cameraMode){
+        fullscreen(cameraMode);root=new FrameLayout(this);root.setBackgroundColor(BLACK);
+        if(Build.VERSION.SDK_INT>=30)root.setOnApplyWindowInsetsListener((v,i)->{
+            android.graphics.Insets a=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+            v.setPadding(a.left,a.top,a.right,a.bottom);return i;
         });
+        setContentView(root);root.requestApplyInsets();enter(root,6,240);
     }
     void requestCamera(){
         if(exporting)return;
@@ -237,7 +243,7 @@ public class MainActivity extends ComponentActivity {
                     FrameLayout tile=new FrameLayout(this);tile.setBackground(bg(GRAY,10));tile.setClipToOutline(true);
                     LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(122),1);lp.setMargins(dp(3),dp(3),dp(3),dp(3));line.addView(tile,lp);if(i<12){tile.setAlpha(0f);tile.setTranslationY(dp(8));tile.animate().alpha(1f).translationY(0f).setStartDelay(i*18L).setDuration(230).start();}
                     ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.CENTER_CROP);tile.addView(image,new FrameLayout.LayoutParams(-1,-1));
-                    TextView tag=text(m.video?"▶":"▧",18);tag.setBackground(bg(0xaa000000,12));FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(dp(32),dp(32),Gravity.BOTTOM|Gravity.RIGHT);tile.addView(tag,tp);
+                    View tag=new MediaGlyph(m.video);tag.setBackground(bg(0xaa000000,12));FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(dp(32),dp(32),Gravity.BOTTOM|Gravity.RIGHT);tile.addView(tag,tp);
                     tile.setContentDescription(m.name);pressMotion(tile);tile.setOnClickListener(v->{if(m.video)openEditor(m.uri);else openPhoto(m.uri);});
                     io.execute(()->{if(gen!=galleryGeneration)return;try{android.graphics.Bitmap bitmap=getContentResolver().loadThumbnail(m.uri,new Size(320,320),null);main.execute(()->{if(gen==galleryGeneration)image.setImageBitmap(bitmap);});}catch(Exception ignored){}});
                 }
@@ -281,7 +287,7 @@ public class MainActivity extends ComponentActivity {
     }
     void place(FrameLayout parent,View v,int gravity,int x,int y){FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(-2,-2,gravity);p.setMargins(dp(x),dp(y),dp(x),dp(y));parent.addView(v,p);}
     void showCamera(){
-        closeStudio();++galleryGeneration;stopPlayer();screen=0;cameraScreen=true;minimal=false;expanded=false;base(true);
+        closeStudio();++galleryGeneration;stopPlayer();screen=0;cameraScreen=true;minimal=false;expanded=false;recordControlsHidden=false;handler.removeCallbacks(hideRecordingControls);base(true);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         previewFrame=new FrameLayout(this);root.addView(previewFrame,new FrameLayout.LayoutParams(-1,-1));layoutPreviewArea();
         preview=new PreviewView(this);preview.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);preview.setScaleType(PreviewView.ScaleType.FILL_CENTER);
@@ -289,50 +295,48 @@ public class MainActivity extends ComponentActivity {
         aux=new PreviewView(this);aux.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);
         FrameLayout.LayoutParams ap=new FrameLayout.LayoutParams(dp(2),dp(2),Gravity.TOP|Gravity.LEFT);previewFrame.addView(aux,ap);aux.setAlpha(0.01f);
         previewFrame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)sizePreview();});
-        ScaleGestureDetector pinch=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){@Override public boolean onScale(ScaleGestureDetector d){if(camera!=null&&!busy){if(zoomAnimator!=null)zoomAnimator.cancel();setZoom(zoom*d.getScaleFactor());showDial();}return true;}});
+        ScaleGestureDetector pinch=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){@Override public boolean onScale(ScaleGestureDetector d){if(camera!=null&&!busy){if(recording!=null)revealRecordingControls();if(zoomAnimator!=null)zoomAnimator.cancel();setZoom(zoom*d.getScaleFactor());showDial();}return true;}});
         
         GestureDetector restore=new GestureDetector(this,new GestureDetector.SimpleOnGestureListener(){@Override public boolean onDown(MotionEvent e){return true;}@Override public boolean onDoubleTap(MotionEvent e){if(minimal){minimal=false;updateControls();return true;}return false;}
-            @Override public boolean onSingleTapConfirmed(MotionEvent e){
-                if(camera==null||minimal)return false;
-                try{
-                    MeteringPoint p=preview.getMeteringPointFactory().createPoint(e.getX(),e.getY());
-                    FocusMeteringAction action=new FocusMeteringAction.Builder(p,FocusMeteringAction.FLAG_AF|FocusMeteringAction.FLAG_AE).setAutoCancelDuration(3,TimeUnit.SECONDS).build();
-                    if(camera.getCameraInfo().isFocusMeteringSupported(action))camera.getCameraControl().startFocusAndMetering(action);
-                }catch(Exception ignored){}
+            @Override public boolean onSingleTapUp(MotionEvent e){
+                if(recording!=null)revealRecordingControls();
+                if(camera!=null)focusAt(e.getX(),e.getY());
                 return true;
             }});
-        preview.setOnTouchListener((v,e)->{pinch.onTouchEvent(e);restore.onTouchEvent(e);return true;});
+        preview.setOnTouchListener((v,e)->{pinch.onTouchEvent(e);if(!pinch.isInProgress())restore.onTouchEvent(e);return true;});
+        focusMark=new View(this);focusMark.setVisibility(View.GONE);GradientDrawable focusBg=bg(Color.TRANSPARENT,8);focusBg.setStroke(dp(2),0xffffd54f);focusMark.setBackground(focusBg);
+        previewFrame.addView(focusMark,new FrameLayout.LayoutParams(dp(54),dp(54),Gravity.TOP|Gravity.LEFT));
         indicator=text("",20);indicator.setTypeface(null,Typeface.BOLD);place(root,indicator,Gravity.TOP|Gravity.CENTER_HORIZONTAL,12,22);
         controls=column();controls.setGravity(Gravity.CENTER);FrameLayout.LayoutParams cp=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);cp.setMargins(0,0,0,0);root.addView(controls,cp);controls.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(b-t!=ob-ot)layoutPreviewArea();});
-        controls.setBackgroundColor(BLACK);controls.setPadding(dp(12),dp(2),dp(12),dp(12));
+        controls.setBackgroundColor(Color.TRANSPARENT);controls.setPadding(0,dp(2),0,0);controls.setClipChildren(false);controls.setClipToPadding(false);
         topBar=row();topBar.setGravity(Gravity.CENTER_VERTICAL);topBar.setBackgroundColor(BLACK);
         FrameLayout.LayoutParams topParams=new FrameLayout.LayoutParams(-1,dp(48),Gravity.TOP);root.addView(topBar,topParams);topBar.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(b-t!=ob-ot)layoutPreviewArea();});
         flash=iconButton("ϟ","Fiziksel flaş",this::toggleTorch);addTopIcon(flash);topBar.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         TextView aspectButton=iconButton("▣","Çekim oranı",this::chooseRatio);addTopIcon(aspectButton);topBar.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         menu=iconButton("⋯","Kontrolleri genişlet",()->{expanded=!expanded;updateControls();});addTopIcon(menu);topBar.setPadding(dp(14),0,dp(14),0);
-        lensBar=row();lensBar.setGravity(Gravity.CENTER);
+        lensBar=row();lensBar.setGravity(Gravity.CENTER);lensBar.setBackground(bg(0x55000000,24));
         wideButton=iconButton("0.5×","Ultra geniş kamera",()->smoothZoom(widestZoom()));normalButton=iconButton("1×","Normal kamera",()->smoothZoom(1f));teleButton=iconButton("2×","2 kat yakınlaştır",()->smoothZoom(2f));
-        for(TextView v:new TextView[]{wideButton,normalButton,teleButton}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(40),dp(34));lp.setMargins(dp(6),0,dp(6),0);lensBar.addView(v,lp);v.setOnLongClickListener(view->{showDial();return true;});v.setOnTouchListener(new View.OnTouchListener(){float x;boolean drag=false;public boolean onTouch(View view,MotionEvent e){if(e.getActionMasked()==MotionEvent.ACTION_DOWN){x=e.getRawX();drag=false;return false;}if(e.getActionMasked()==MotionEvent.ACTION_MOVE&&Math.abs(e.getRawX()-x)>dp(7)){drag=true;view.cancelLongPress();showDial();dialDrag(e.getRawX()-x);x=e.getRawX();return true;}if(e.getActionMasked()==MotionEvent.ACTION_UP&&drag){view.setPressed(false);showDial();return true;}return false;}});}
-        add(controls,lensBar);
+        for(TextView v:new TextView[]{wideButton,normalButton,teleButton}){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(36),dp(34));lp.setMargins(dp(0),0,dp(0),0);lensBar.addView(v,lp);v.setOnLongClickListener(view->{showDial();return true;});v.setOnTouchListener(new View.OnTouchListener(){float x;boolean drag=false;public boolean onTouch(View view,MotionEvent e){if(e.getActionMasked()==MotionEvent.ACTION_DOWN){x=e.getRawX();drag=false;return false;}if(e.getActionMasked()==MotionEvent.ACTION_MOVE&&Math.abs(e.getRawX()-x)>dp(7)){drag=true;view.cancelLongPress();showDial();dialDrag(e.getRawX()-x);x=e.getRawX();return true;}if(e.getActionMasked()==MotionEvent.ACTION_UP&&drag){view.setPressed(false);showDial();return true;}return false;}});}
+        LinearLayout.LayoutParams lensParams=new LinearLayout.LayoutParams(-2,dp(38));lensParams.gravity=Gravity.CENTER_HORIZONTAL;lensParams.bottomMargin=dp(8);controls.addView(lensBar,lensParams);
         zoomHud=text("",18);zoomHud.setTypeface(null,Typeface.BOLD);zoomHud.setIncludeFontPadding(false);
         zoomHud.setBackground(bg(0xbb151515,20));zoomHud.setPadding(dp(14),0,dp(14),0);
         LinearLayout.LayoutParams zp=new LinearLayout.LayoutParams(-2,dp(25));zp.gravity=Gravity.CENTER_HORIZONTAL;controls.addView(zoomHud,zp);
         zoomHud.setVisibility(View.GONE);zoomHud.setAlpha(0f);
         LinearLayout bottom=row();bottom.setGravity(Gravity.CENTER);
-        galleryButton=iconButton("▧","Galeri",()->{if(!locked())showGallery(true);});bottom.setPadding(dp(14),0,dp(14),0);bottom.addView(galleryButton,new LinearLayout.LayoutParams(dp(48),dp(48)));bottom.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));loadGalleryThumbnail(galleryButton);
+        galleryButton=iconButton("","Galeri",()->{if(!locked())showGallery(true);});bottom.setPadding(dp(36),0,dp(36),0);bottom.addView(galleryButton,new LinearLayout.LayoutParams(dp(48),dp(48)));bottom.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));loadGalleryThumbnail(galleryButton);
         shutter=text("",42);shutter.setContentDescription("Çek / durdur");shutter.setOnClickListener(v->capture());pressMotion(shutter);shutter.setOnLongClickListener(v->{minimal=!minimal;updateControls();return true;});
         LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(dp(72),dp(72));bottom.addView(shutter,sp);bottom.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
         flip=iconButton("↻","Ön arka kamera değiştir",()->{if(!locked()){front=!front;forceConcurrent=false;wideFailed=false;wideActive=false;preserveZoom=false;rebind();}});bottom.addView(flip,new LinearLayout.LayoutParams(dp(48),dp(48)));
         add(controls,bottom);
-        modes=row();modes.setGravity(Gravity.CENTER);
+        modes=row();modes.setGravity(Gravity.CENTER);modes.setBackgroundColor(BLACK);
         photoMode=text("FOTOĞRAF",15);videoMode=text("VİDEO",15);
         for(TextView v:new TextView[]{photoMode,videoMode}){v.setTypeface(null,Typeface.BOLD);v.setPadding(dp(18),dp(8),dp(18),dp(8));pressMotion(v);modes.addView(v);}
-        photoMode.setOnClickListener(v->setMode(false));videoMode.setOnClickListener(v->setMode(true));add(controls,modes);
+        photoMode.setOnClickListener(v->setMode(false));videoMode.setOnClickListener(v->setMode(true));controls.addView(modes,new LinearLayout.LayoutParams(-1,dp(46)));
         tools=column();tools.setBackground(bg(0xee151515,26));tools.setPadding(dp(5),dp(5),dp(5),dp(5));
         add(tools,button("⚙",this::settings));add(tools,button("◷",()->chooseTimer()));add(tools,button("▣",()->chooseRatio()));
         zoomLabel=button("1×",this::chooseZoom);add(tools,zoomLabel);add(tools,button("⛶",()->{minimal=true;expanded=false;updateControls();toast("Kontroller için ekrana çift dokun veya çekim tuşuna uzun bas.");}));
         place(root,tools,Gravity.RIGHT|Gravity.CENTER_VERTICAL,12,0);
-        dialOpening=false;zoomDial=new ZoomDial(this);FrameLayout.LayoutParams dialParams=new FrameLayout.LayoutParams(-1,dp(126),Gravity.BOTTOM);dialParams.bottomMargin=dp(150);root.addView(zoomDial,dialParams);zoomDial.setVisibility(View.GONE);
+        dialOpening=false;zoomDial=new ZoomDial(this);FrameLayout.LayoutParams dialParams=new FrameLayout.LayoutParams(-1,dp(126),Gravity.BOTTOM);dialParams.bottomMargin=dp(184);root.addView(zoomDial,dialParams);controls.bringToFront();zoomDial.setVisibility(View.GONE);
         updateControls();enter(controls,12,240);
         com.google.common.util.concurrent.ListenableFuture<ProcessCameraProvider> f=ProcessCameraProvider.getInstance(this);
         f.addListener(()->{try{provider=f.get();if(cameraScreen)rebind();}catch(Exception e){toast("Kamera başlatılamadı: "+e.getMessage());}},main);
@@ -356,31 +360,65 @@ public class MainActivity extends ComponentActivity {
             }
         });
     }
+    final class MediaGlyph extends View {
+        final boolean isVideo;final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        MediaGlyph(boolean video){super(MainActivity.this);isVideo=video;setContentDescription(video?"Video":"Fotoğraf");}
+        @Override protected void onDraw(android.graphics.Canvas c){super.onDraw(c);c.save();c.translate(getWidth()/2f,getHeight()/2f);float u=dp(1);c.scale(u,u);paint.setColor(WHITE);paint.setStyle(android.graphics.Paint.Style.FILL);
+            if(isVideo){android.graphics.Path p=new android.graphics.Path();p.moveTo(-5,-8);p.lineTo(8,0);p.lineTo(-5,8);p.close();c.drawPath(p,paint);}
+            else {paint.setStyle(android.graphics.Paint.Style.STROKE);paint.setStrokeWidth(1.6f);c.drawRoundRect(-9,-6,9,7,2,2,paint);c.drawCircle(0,0,3.5f,paint);c.drawLine(-4,-6,-2,-9,paint);c.drawLine(-2,-9,3,-9,paint);c.drawLine(3,-9,5,-6,paint);}c.restore();
+        }
+    }
+    void focusAt(float x,float y){
+        if(camera==null||preview==null||focusMark==null)return;
+        try{
+            MeteringPoint p=preview.getMeteringPointFactory().createPoint(x,y);
+            FocusMeteringAction action=new FocusMeteringAction.Builder(p,FocusMeteringAction.FLAG_AF|FocusMeteringAction.FLAG_AE|FocusMeteringAction.FLAG_AWB).setAutoCancelDuration(3,TimeUnit.SECONDS).build();
+            if(!camera.getCameraInfo().isFocusMeteringSupported(action))return;
+            View mark=focusMark;handler.removeCallbacks(hideFocus);mark.animate().cancel();
+            mark.setX(preview.getX()+x-dp(27));mark.setY(preview.getY()+y-dp(27));mark.setVisibility(View.VISIBLE);mark.setAlpha(1);mark.setScaleX(1.25f);mark.setScaleY(1.25f);mark.animate().scaleX(1).scaleY(1).setDuration(120).start();
+            camera.getCameraControl().startFocusAndMetering(action);handler.postDelayed(hideFocus,1400);
+        }catch(Exception ignored){}
+    }
+    void revealRecordingControls(){
+        if(recording==null)return;setRecordingControlsHidden(false);handler.removeCallbacks(hideRecordingControls);handler.postDelayed(hideRecordingControls,1500);
+    }
+    void setRecordingControlsHidden(boolean hide){
+        if(!cameraScreen||controls==null)return;
+        if(hide&&recording==null)return;
+        recordControlsHidden=hide;
+        if(hide){handler.removeCallbacks(hideDial);dismissDial();resetZoomHud();}
+        for(View v:new View[]{lensBar,modes,flip,galleryButton}){
+            if(v==null)continue;v.animate().cancel();v.setClickable(!hide);
+            if(!hide){if(v.getVisibility()!=View.VISIBLE){v.setTranslationY(dp(36));v.setAlpha(0);v.setVisibility(View.VISIBLE);}v.animate().translationY(0).alpha(1).setDuration(180).start();}
+            else v.animate().translationY(dp(52)).alpha(0).setDuration(210).withEndAction(()->{if(recordControlsHidden){v.setVisibility(View.INVISIBLE);}}).start();
+        }
+    }
     void layoutPreviewArea(){
         if(previewFrame==null)return;FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)previewFrame.getLayoutParams();
-        int top=0;
-        int bottom=0;
+        int top=dp(48),bottom=movie?dp(46):(controls==null||controls.getHeight()==0?dp(180):controls.getHeight());
+        if(minimal){top=0;bottom=0;}
         if(p.topMargin!=top||p.bottomMargin!=bottom){p.topMargin=top;p.bottomMargin=bottom;previewFrame.setLayoutParams(p);}
     }
     void updateControls(){
-        animateVisibility(modes,!minimal,false);animateVisibility(flip,!minimal,false);animateVisibility(galleryButton,!minimal,false);
-        animateVisibility(lensBar,!minimal,false);animateVisibility(topBar,true,false);animateVisibility(menu,!minimal,true);animateVisibility(tools,!minimal&&expanded,true);
+        if(recording==null){handler.removeCallbacks(hideRecordingControls);if(recordControlsHidden)setRecordingControlsHidden(false);}
+        if(!recordControlsHidden){animateVisibility(modes,!minimal,false);animateVisibility(flip,!minimal,false);animateVisibility(galleryButton,!minimal,false);animateVisibility(lensBar,!minimal,false);}
+        animateVisibility(topBar,true,false);animateVisibility(menu,!minimal,true);animateVisibility(tools,!minimal&&expanded&&recording==null,true);
         if(topBar!=null){for(int i=0;i<topBar.getChildCount();i++){View v=topBar.getChildAt(i);if(v instanceof TextView&&v!=flash&&v!=menu)animateVisibility(v,!minimal,true);}}
-        if(controls!=null){GradientDrawable fade=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x00000000,0xaa000000,0xff000000});controls.setBackground(minimal?null:fade);}
-        if(topBar!=null)topBar.setBackground(minimal?null:new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0xaa000000,0x00000000}));
+        if(controls!=null)controls.setBackgroundColor(Color.TRANSPARENT);
+        if(topBar!=null)topBar.setBackgroundColor(minimal?Color.TRANSPARENT:BLACK);
         layoutPreviewArea();sizePreview();
         if(photoMode!=null){photoMode.setTextColor(movie?0xff858585:WHITE);videoMode.setTextColor(movie?WHITE:0xff858585);}
         String symbol=recording!=null?"■":movie?"●":"";
         if(!symbol.contentEquals(shutter.getText())){shutter.setText(symbol);pulse(shutter);}
-        GradientDrawable ring=bg(movie?BLACK:WHITE,100);ring.setStroke(dp(3),WHITE);shutter.setTextColor(WHITE);shutter.setBackground(ring);
+        GradientDrawable ring=bg(0xfffafafa,100);ring.setStroke(dp(2),WHITE);shutter.setTextColor(movie?0xfff45442:WHITE);shutter.setTextSize(recording!=null?33:42);shutter.setBackground(ring);
         refreshLensButtons();refreshFlash();
     }
     void sizePreview(){
         if(previewFrame==null||preview==null)return;
         int w=previewFrame.getWidth(),h=previewFrame.getHeight();if(w<=0||h<=0)return;
-        Rational a=aspect();float r=a.floatValue();int pw=w,ph=Math.round(w/r);if(ph>h){ph=h;pw=Math.round(h*r);}
+        float r=aspect().floatValue();int pw=w,ph=Math.round(w/r);if(ph>h){ph=h;pw=Math.round(h*r);}
         FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)preview.getLayoutParams();
-        int gravity=movie||minimal?Gravity.CENTER:(Gravity.TOP|Gravity.CENTER_HORIZONTAL);int margin=movie||minimal?0:dp(48);if(p.width!=pw||p.height!=ph||p.gravity!=gravity||p.topMargin!=margin){p.width=pw;p.height=ph;p.gravity=gravity;p.topMargin=margin;preview.setLayoutParams(p);}
+        int gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;if(p.width!=pw||p.height!=ph||p.gravity!=gravity||p.topMargin!=0){p.width=pw;p.height=ph;p.gravity=gravity;p.topMargin=0;preview.setLayoutParams(p);}
     }
     Rational aspect(){
         if(ratio.equals("Tam ekran")){int w=previewFrame==null?0:previewFrame.getWidth(),h=previewFrame==null?0:previewFrame.getHeight();return w>0&&h>0?new Rational(w,h):new Rational(9,20);}
@@ -411,8 +449,8 @@ public class MainActivity extends ComponentActivity {
         Preview.Builder pb=new Preview.Builder().setTargetRotation(rot);
         if(highResolution){
             pb.setResolutionSelector(new ResolutionSelector.Builder()
-                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
-                .setResolutionStrategy(new ResolutionStrategy(new Size(1920,1080),ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build());
+                .setAspectRatioStrategy(movie?AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY:AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                .setResolutionStrategy(new ResolutionStrategy((movie?new Size(1920,1080):new Size(1440,1080)),ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)).build());
         }
         if(wideActive&&wideInfo==null&&widePhysicalId!=null)new Camera2Interop.Extender<>(pb).setPhysicalCameraId(widePhysicalId);
         Preview p=pb.build();p.setSurfaceProvider(preview.getSurfaceProvider());
@@ -472,10 +510,10 @@ public class MainActivity extends ComponentActivity {
         torch=false;refreshFlash();
     }
     float lensMetric(CameraInfo info){
-        try{Camera2CameraInfo c=Camera2CameraInfo.from(info);float[] f=c.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);android.util.SizeF size=c.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);return f==null||f.length==0||size==null?Float.NaN:f[0]/size.getWidth();}catch(Exception e){return Float.NaN;}
+        try{Camera2CameraInfo c=Camera2CameraInfo.from(info);float[] f=c.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);android.util.SizeF size=c.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);return f==null||f.length==0||size==null?Float.NaN:(float)(f[0]/Math.hypot(size.getWidth(),size.getHeight()));}catch(Exception e){return Float.NaN;}
     }
     float physicalMetric(String id){
-        try{CameraCharacteristics c=manager.getCameraCharacteristics(id);float[] f=c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);SizeF size=c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);return f==null||f.length==0||size==null?Float.NaN:f[0]/size.getWidth();}catch(Exception e){return Float.NaN;}
+        try{CameraCharacteristics c=manager.getCameraCharacteristics(id);float[] f=c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);SizeF size=c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);return f==null||f.length==0||size==null?Float.NaN:(float)(f[0]/Math.hypot(size.getWidth(),size.getHeight()));}catch(Exception e){return Float.NaN;}
     }
     void discoverWide(){
         wideInfo=null;widePhysicalId=null;wideBase=1f;
@@ -485,13 +523,13 @@ public class MainActivity extends ComponentActivity {
             CameraInfo primary=backs.get(0);float normal=lensMetric(primary);if(!Float.isFinite(normal)||normal<=0)return;
             String id=Camera2CameraInfo.from(primary).getCameraId();
             for(CameraInfo info:backs){if(Camera2CameraInfo.from(info).getCameraId().equals(id))continue;float scale=lensMetric(info)/normal;if(Float.isFinite(scale)&&scale<.85f&&scale<wideBase){wideInfo=info;wideBase=scale;}}
-            for(String physical:manager.getCameraCharacteristics(id).getPhysicalCameraIds()){float scale=physicalMetric(physical)/normal;if(Float.isFinite(scale)&&scale<.85f&&scale<wideBase){widePhysicalId=physical;wideInfo=null;wideBase=scale;}}
+            for(String physical:manager.getCameraCharacteristics(id).getPhysicalCameraIds()){float scale=physicalMetric(physical)/normal;if(wideInfo==null&&Float.isFinite(scale)&&scale<.85f&&scale<wideBase){widePhysicalId=physical;wideBase=scale;}}
         }catch(Exception ignored){}
     }
     boolean separateWide(){return wideInfo!=null||widePhysicalId!=null;}
     float nativeMin(){ZoomState z=camera==null?null:camera.getCameraInfo().getZoomState().getValue();return z==null?1f:z.getMinZoomRatio();}
     float widestZoom(){if(camera==null)return 1f;if(front)return nativeMin();return wideActive?Math.min(wideBase,mainMin):Math.min(nativeMin(),separateWide()?wideBase:1f);}
-    float maximumZoom(){ZoomState z=camera==null?null:camera.getCameraInfo().getZoomState().getValue();if(z==null)return 1f;return wideActive?Math.max(mainMax,z.getMaxZoomRatio()*wideBase):z.getMaxZoomRatio();}
+    float maximumZoom(){ZoomState z=camera==null?null:camera.getCameraInfo().getZoomState().getValue();if(z==null)return 1f;return Math.min(100f,wideActive&&recording==null?Math.max(mainMax,z.getMaxZoomRatio()*wideBase):z.getMaxZoomRatio()*(wideActive?wideBase:1f));}
     void showDial(){
         if(zoomDial==null||!cameraScreen)return;handler.removeCallbacks(hideDial);
         if(zoomDial.getVisibility()!=View.VISIBLE||(!dialOpening&&zoomDial.getAlpha()<.99f)){ZoomDial dial=zoomDial;dial.animate().cancel();if(dial.getVisibility()!=View.VISIBLE){dial.setAlpha(0);dial.setTranslationY(dp(12));dial.setVisibility(View.VISIBLE);}dialOpening=true;dial.animate().alpha(1).translationY(0).setDuration(150).withEndAction(()->dialOpening=false).start();}
@@ -503,9 +541,9 @@ public class MainActivity extends ComponentActivity {
     void dialDrag(float dx){if(camera==null||busy)return;if(zoomAnimator!=null)zoomAnimator.cancel();float value=(float)(zoom*Math.exp(-dx/dp(118)));setZoom(Math.max(widestZoom(),Math.min(maximumZoom(),value)));showDial();}
     void refreshLensButtons(){
         if(wideButton==null)return;float min=widestZoom();wideButton.setVisibility(!front&&min<.95f?View.VISIBLE:View.GONE);
-        wideButton.setText(String.format(Locale.US,"%.1f×",min));wideButton.setTextSize(15);
+        wideButton.setText(String.format(Locale.US,"%.1f",min));wideButton.setTextSize(15);
         normalButton.setTextSize(15);teleButton.setTextSize(15);
-        for(TextView v:new TextView[]{wideButton,normalButton,teleButton}){boolean selected=v==wideButton?zoom<.95f:v==normalButton?zoom>=.95f&&zoom<1.5f:zoom>=1.5f;v.setTextColor(selected?BLACK:WHITE);v.setBackground(bg(selected?WHITE:GRAY,24));}
+        for(TextView v:new TextView[]{wideButton,normalButton,teleButton}){boolean selected=v==wideButton?zoom<.95f:v==normalButton?zoom>=.95f&&zoom<1.5f:zoom>=1.5f;v.setTextColor(selected?BLACK:WHITE);v.setBackground(bg(selected?0xff555555:Color.TRANSPARENT,24));v.setTextColor(WHITE);}
     }
     void smoothZoom(float target){
         if(camera==null||busy)return;
@@ -513,7 +551,7 @@ public class MainActivity extends ComponentActivity {
         if(zoomAnimator!=null)zoomAnimator.cancel();zoomAnimator=ValueAnimator.ofFloat(zoom,target);zoomAnimator.setDuration(300);zoomAnimator.setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f));zoomAnimator.addUpdateListener(a->setZoom((float)a.getAnimatedValue()));zoomAnimator.start();
     }
     void setZoom(float value){
-        if(camera==null||busy)return;
+        if(camera==null||busy)return;value=Math.min(100f,value);
         if(!front&&separateWide()&&!locked()){
             if(!wideActive&&value<nativeMin()-.04f){wideActive=true;pendingZoom=Math.max(wideBase,value);preserveZoom=true;rebind();return;}
             if(wideActive&&value>=1f){wideActive=false;pendingZoom=value;preserveZoom=true;rebind();return;}
@@ -530,7 +568,7 @@ public class MainActivity extends ComponentActivity {
     void chooseZoom(){
         if(camera==null)return;
         SeekBar seek=new SeekBar(this);seek.setMax(100);ZoomState z=camera.getCameraInfo().getZoomState().getValue();if(z==null)return;
-        float low=front?z.getMinZoomRatio():widestZoom(),high=z.getMaxZoomRatio()*(wideActive?wideBase:1f);seek.setProgress((int)(100*(zoom-low)/Math.max(.01f,high-low)));
+        float low=widestZoom(),high=maximumZoom();seek.setProgress((int)(100*(zoom-low)/Math.max(.01f,high-low)));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int p,boolean u){if(u)setZoom(low+(high-low)*p/100f);}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}});
         android.app.AlertDialog dlg=new android.app.AlertDialog.Builder(this).setTitle("Yakınlaştırma").setView(seek).setNeutralButton("1.0×",(d,w)->setZoom(1f)).setPositiveButton("Tamam",null).create();showAnimatedDialog(dlg);
     }
@@ -560,7 +598,7 @@ public class MainActivity extends ComponentActivity {
         android.app.AlertDialog dlg=new android.app.AlertDialog.Builder(this).setTitle("Lens uyumluluğu").setMessage(info.toString()).setPositiveButton("Kapat",null).create();showAnimatedDialog(dlg);
     }
     void capture(){
-        if(recording!=null){Recording r=recording;recording=null;finalizing=true;r.stop();updateControls();return;}
+        if(recording!=null){Recording r=recording;recording=null;finalizing=true;r.stop();setRecordingControlsHidden(false);updateControls();return;}
         if(counting){counting=false;countdownToken++;indicator.setText("");return;}
         if(locked()||camera==null)return;
         if(movie&&sound&&!granted(Manifest.permission.RECORD_AUDIO)){micPermission.launch(Manifest.permission.RECORD_AUDIO);return;}
@@ -589,7 +627,7 @@ public class MainActivity extends ComponentActivity {
                 PendingRecording pending=video.getOutput().prepareRecording(this,opts);
                 if(sound&&granted(Manifest.permission.RECORD_AUDIO))pending=pending.withAudioEnabled();
                 recording=pending.start(main,event->{
-                    if(event instanceof VideoRecordEvent.Start){recordStart=SystemClock.elapsedRealtime();updateControls();}
+                    if(event instanceof VideoRecordEvent.Start){recordStart=SystemClock.elapsedRealtime();updateControls();revealRecordingControls();}
                     else if(event instanceof VideoRecordEvent.Status){if(recording!=null)indicator.setText(format((SystemClock.elapsedRealtime()-recordStart)));}
                     else if(event instanceof VideoRecordEvent.Finalize){recording=null;finalizing=false;indicator.setText("");if(cameraScreen)updateControls();VideoRecordEvent.Finalize f=(VideoRecordEvent.Finalize)event;if(!f.hasError())rememberMedia(f.getOutputResults().getOutputUri(),true);toast(f.hasError()?"Kayıt hatası: "+f.getError():"Video galeriye kaydedildi.");}
                 });updateControls();
@@ -597,7 +635,7 @@ public class MainActivity extends ComponentActivity {
         }
     }
     void stopCamera(){
-        cameraScreen=false;if(zoomAnimator!=null)zoomAnimator.cancel();handler.removeCallbacks(hideDial);if(zoomDial!=null){zoomDial.animate().cancel();zoomDial.setVisibility(View.GONE);}resetZoomHud();++bindGeneration;++countdownToken;counting=false;busy=false;
+        cameraScreen=false;handler.removeCallbacks(hideRecordingControls);handler.removeCallbacks(hideFocus);recordControlsHidden=false;if(zoomAnimator!=null)zoomAnimator.cancel();handler.removeCallbacks(hideDial);if(zoomDial!=null){zoomDial.animate().cancel();zoomDial.setVisibility(View.GONE);}resetZoomHud();++bindGeneration;++countdownToken;counting=false;busy=false;
         if(recording!=null){recording.stop();recording=null;}disableTorchHardware();desiredTorch=false;forceConcurrent=false;
         if(provider!=null)try{provider.unbindAll();}catch(Exception ignored){}
         camera=null;torchCamera=null;getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
