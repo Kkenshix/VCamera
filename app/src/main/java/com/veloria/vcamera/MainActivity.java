@@ -244,8 +244,8 @@ public class MainActivity extends ComponentActivity {
         for(Media m:saved){try(android.os.ParcelFileDescriptor fd=getContentResolver().openFileDescriptor(m.uri,"r")){if(fd!=null)found.put(m.uri,m);}catch(Exception ignored){}}
         for(boolean video:new boolean[]{true,false}){
             Uri collection=video?MediaStore.Video.Media.EXTERNAL_CONTENT_URI:MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-            try(Cursor c=getContentResolver().query(collection,new String[]{"_id","_display_name","date_added"},"is_pending=0",null,"date_added DESC")){
-                if(c!=null){int count=0;while(c.moveToNext()&&count++<250){Uri uri=ContentUris.withAppendedId(collection,c.getLong(0));found.put(uri,new Media(uri,c.getString(1),video,c.getLong(2)*1000L));}}
+            try(Cursor c=getContentResolver().query(collection,new String[]{"_id","_display_name","date_added",MediaStore.MediaColumns.VOLUME_NAME},"is_pending=0",null,"date_added DESC")){
+                if(c!=null){int count=0;while(c.moveToNext()&&count++<250){long id=c.getLong(0);String volume=c.getString(3);Uri specific=volume==null?collection:(video?MediaStore.Video.Media.getContentUri(volume):MediaStore.Images.Media.getContentUri(volume));Uri uri=ContentUris.withAppendedId(specific,id);found.remove(ContentUris.withAppendedId(collection,id));found.put(uri,new Media(uri,c.getString(1),video,c.getLong(2)*1000L));}}
             }catch(Exception ignored){}
         }
         List<Media> items=new ArrayList<>(found.values());items.sort((a,b)->Long.compare(b.date,a.date));return items;
@@ -350,6 +350,7 @@ public class MainActivity extends ComponentActivity {
         ScaleGestureDetector pinch=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
             @Override public boolean onScale(ScaleGestureDetector d){if(!photoMoving)zoomPhoto(photoScale*d.getScaleFactor(),d.getFocusX(),d.getFocusY());return true;}
         });
+        pinch.setQuickScaleEnabled(false);
         GestureDetector taps=new GestureDetector(this,new GestureDetector.SimpleOnGestureListener(){
             @Override public boolean onDown(MotionEvent e){return true;}
             @Override public boolean onDoubleTap(MotionEvent e){if(!photoMoving)zoomPhoto(photoScale>1.01f?1f:2.5f,e.getX(),e.getY());return true;}
@@ -389,7 +390,7 @@ public class MainActivity extends ComponentActivity {
     void openPhotoCrop(Uri u){if(exporting)return;++galleryGeneration;screen=4;base(false);new PhotoCropEditor(this,u).build(root);}
     ImageView makePhoto(Uri uri){
         ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        photoIo.execute(()->{try{android.graphics.Bitmap bm=android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(getContentResolver(),uri),(decoder,info,source)->{int w=info.getSize().getWidth(),h=info.getSize().getHeight();float scale=Math.min(1f,2048f/Math.max(w,h));decoder.setTargetSize(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)));});main.execute(()->{if(screen==2)image.setImageBitmap(bm);});}catch(Exception ignored){}});
+        photoIo.execute(()->{try{android.graphics.Bitmap bm=android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(getContentResolver(),uri),(decoder,info,source)->{int w=info.getSize().getWidth(),h=info.getSize().getHeight();float scale=Math.min(1f,3200f/Math.max(w,h));decoder.setTargetSize(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)));});main.execute(()->{if(screen==2)image.setImageBitmap(bm);});}catch(Exception ignored){}});
         return image;
     }
     void updatePhotoCount(){if(photoCount!=null){int current=0,total=0;for(int i=0;i<galleryItems.size();i++){if(!galleryItems.get(i).video){total++;if(i<=photoIndex)current++;}}photoCount.setText(current+" / "+total);}}
@@ -1030,7 +1031,7 @@ public class MainActivity extends ComponentActivity {
     void export(Uri uri,List<Segment> pieces,List<androidx.media3.common.Effect> effects,boolean mute,int height){
         if(exporting)return;exporting=true;
         ProgressBar progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(ColorStateList.valueOf(WHITE));
-        android.app.Dialog dialog=customDialog("Video dışa aktarılıyor",null,progress,"İptal",()->{if(transformer!=null)transformer.cancel();transformer=null;exporting=false;clearSplit();if(exportFile!=null)exportFile.delete();},null,null);dialog.setCancelable(false);
+        android.app.Dialog dialog=customDialog("Video dışa aktarılıyor",null,progress,"İptal",()->{if(transformer!=null){transformer.cancel();transformer=null;exporting=false;clearSplit();if(exportFile!=null)exportFile.delete();}},null,null);dialog.setCancelable(false);
         try{
             exportFile=new File(getCacheDir(),"export_"+System.currentTimeMillis()+".mp4");final File file=exportFile;
             List<EditedMediaItem> items=new ArrayList<>();
@@ -1044,8 +1045,8 @@ public class MainActivity extends ComponentActivity {
                             ContentValues values=mediaValues(true,"VC_EDIT_");values.put(MediaStore.MediaColumns.IS_PENDING,1);
                             out=getContentResolver().insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,values);if(out==null)throw new IOException("insert");
                             try(InputStream in=new FileInputStream(file);OutputStream os=getContentResolver().openOutputStream(out)){if(os==null)throw new IOException("output");byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)os.write(buf,0,n);}
-                            ContentValues done=new ContentValues();done.put(MediaStore.MediaColumns.IS_PENDING,0);getContentResolver().update(out,done,null,null);ok=true;
-                        }catch(Exception e){if(out!=null)getContentResolver().delete(out,null,null);}finally{file.delete();}
+                            ContentValues done=new ContentValues();done.put(MediaStore.MediaColumns.IS_PENDING,0);if(getContentResolver().update(out,done,null,null)<=0)throw new IOException("publish");ok=true;
+                        }catch(Exception e){if(out!=null)try{getContentResolver().delete(out,null,null);}catch(Exception ignored){}}finally{file.delete();}
                         boolean success=ok;Uri savedUri=out;main.execute(()->{exporting=false;dialog.dismiss();if(success)rememberMedia(savedUri,true);if(splitTotal>0){if(success)splitSaved++;if(success&&!splitExports.isEmpty()&&!isFinishing()){export(uri,Collections.singletonList(splitExports.removeFirst()),effects,mute,height);return;}toast(splitSaved+" / "+splitTotal+" video kopyası kaydedildi.");clearSplit();}else toast(success?"Video kopyası galeriye kaydedildi.":"Dışa aktarma başarısız.");if(success&&!isFinishing())showGallery(false);});
                     });
                 }
