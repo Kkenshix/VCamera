@@ -90,6 +90,13 @@ public class MainActivity extends ComponentActivity {
     ActivityResultLauncher<String[]> cameraPermission, galleryPermission;
     ActivityResultLauncher<String[]> pickVideo;
     ActivityResultLauncher<String> micPermission;
+    ActivityResultLauncher<androidx.activity.result.IntentSenderRequest> deletePermission;
+    final LinkedHashSet<Uri> selectedMedia=new LinkedHashSet<>();
+    final ArrayDeque<Uri> legacyDeletes=new ArrayDeque<>();
+    final ArrayList<Uri> pendingDeletes=new ArrayList<>();
+    Uri legacyPending; int deletedCount=0; boolean deleting=false, selectionMode=false;
+    float photoScale=1f,photoX=0f,photoY=0f;
+    final ArrayDeque<Segment> splitExports=new ArrayDeque<>(); int splitTotal=0,splitSaved=0;
     final CameraManager.TorchCallback torchCallback=new CameraManager.TorchCallback(){
         @Override public void onTorchModeChanged(String id,boolean enabled){
             if(id.equals(ledId)){torch=enabled; if(cameraScreen) refreshFlash();}
@@ -107,13 +114,15 @@ public class MainActivity extends ComponentActivity {
             if(granted(Manifest.permission.CAMERA)) showCamera(); else {showGallery(false);toast("Kamera izni gerekli.");}
         });
         galleryPermission=registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(),r->{if(screen==1)showGallery(false);});
+        deletePermission=registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(),r->onDeleteResult(r.getResultCode()==RESULT_OK));
         micPermission=registerForActivityResult(new ActivityResultContracts.RequestPermission(),r->{if(cameraScreen && movie && !busy) startCountdown();});
         pickVideo=registerForActivityResult(new ActivityResultContracts.OpenDocument(),u->{if(u!=null) openEditor(u);});
         android.content.SharedPreferences settings=getSharedPreferences("camera-performance",MODE_PRIVATE);
         performanceProfile=Math.max(0,Math.min(2,settings.getInt("profile",1)));
         fps=settings.getInt("fps",30);if(fps!=24&&fps!=30&&fps!=60)fps=30;
         quality=Math.max(0,Math.min(2,settings.getInt("quality",1)));hdrRequested=settings.getBoolean("hdr",false);
-        findLed(); restoreRecent(); updater=new UpdateManager(this); requestCamera();
+        findLed(); restoreRecent(); updater=new UpdateManager(this);
+        if(state!=null&&state.getBoolean("deleting")){deleting=true;ArrayList<String> pending=state.getStringArrayList("pendingDeletes");if(pending!=null)for(String u:pending)pendingDeletes.add(Uri.parse(u));ArrayList<String> legacy=state.getStringArrayList("legacyDeletes");if(legacy!=null)for(String u:legacy)legacyDeletes.add(Uri.parse(u));String lp=state.getString("legacyPending");legacyPending=lp==null?null:Uri.parse(lp);deletedCount=state.getInt("deletedCount");showGallery(false);}else requestCamera();
     }
     boolean granted(String p){return ContextCompat.checkSelfPermission(this,p)==PackageManager.PERMISSION_GRANTED;}
     void findLed(){
@@ -223,9 +232,12 @@ public class MainActivity extends ComponentActivity {
         if(uri==null||uri.equals(Uri.EMPTY))return;
         recentMedia.put(uri,new Media(uri,"VCamera",video,System.currentTimeMillis()));
         while(recentMedia.size()>250)recentMedia.remove(recentMedia.keySet().iterator().next());
+        persistRecent();
+        if(cameraScreen&&galleryButton!=null)loadGalleryThumbnail(galleryButton);
+    }
+    void persistRecent(){
         org.json.JSONArray a=new org.json.JSONArray();for(Media m:recentMedia.values())try{a.put(new org.json.JSONObject().put("uri",m.uri.toString()).put("name",m.name).put("video",m.video).put("date",m.date));}catch(Exception ignored){}
         getPreferences(0).edit().putString("recentMedia",a.toString()).apply();
-        if(cameraScreen&&galleryButton!=null)loadGalleryThumbnail(galleryButton);
     }
     List<Media> queryMedia(List<Media> saved){
         Map<Uri,Media> found=new HashMap<>();
@@ -241,56 +253,140 @@ public class MainActivity extends ComponentActivity {
     void closeStudio(){if(studio!=null){studio.release();studio=null;}}
     void showGallery(boolean first){
         if(exporting)return;closeStudio();stopCamera();stopPlayer();screen=1;base(false);
+        selectedMedia.clear();selectionMode=false;galleryItems=new ArrayList<>();
         long gen=++galleryGeneration;
         LinearLayout page=column();page.setPadding(dp(16),dp(14),dp(16),dp(14));root.addView(page,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout head=row();TextView title=text("VCamera",26);title.setTypeface(null,Typeface.BOLD);title.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        head.addView(button("‹",this::requestCamera),0);head.addView(title,new LinearLayout.LayoutParams(0,dp(54),1));head.addView(button("Kamera",this::requestCamera));add(page,head);
-        LinearLayout actions=row();cell(actions,button("Video seç",()->pickVideo.launch(new String[]{"video/*"})));if(!hasGalleryAccess())cell(actions,button("Tüm medyaya izin ver",this::askGallery));add(page,actions);
-        TextView label=text("Galeri",18);label.setGravity(Gravity.START);add(page,label);
+        head.addView(button("‹",this::requestCamera));head.addView(title,new LinearLayout.LayoutParams(0,dp(54),1));head.addView(button("Kamera",this::requestCamera));add(page,head);
+        LinearLayout actions=row();cell(actions,button("Video seç",()->pickVideo.launch(new String[]{"video/*"})));if(!hasGalleryAccess())cell(actions,button("Medya izni",this::askGallery));add(page,actions);
+        LinearLayout selection=row();TextView label=text("Galeri",18);label.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);selection.addView(label,new LinearLayout.LayoutParams(0,dp(48),1));
+        TextView select=button("Seç",()->{}),all=button("Tümü",()->{}),remove=button("Sil",()->{});selection.addView(select);selection.addView(all);selection.addView(remove);add(page,selection);
+        final Map<Uri,FrameLayout> tiles=new LinkedHashMap<>();final Map<Uri,TextView> marks=new LinkedHashMap<>();
+        Runnable refresh=()->{
+            label.setText(selectionMode?selectedMedia.size()+" seçildi":"Galeri");select.setText(selectionMode?"İptal":"Seç");
+            all.setVisibility(selectionMode?View.VISIBLE:View.GONE);remove.setVisibility(selectionMode?View.VISIBLE:View.GONE);
+            remove.setEnabled(!selectedMedia.isEmpty()&&!deleting);remove.setAlpha(remove.isEnabled()?1f:.45f);
+            all.setText(!galleryItems.isEmpty()&&selectedMedia.size()==galleryItems.size()?"Temizle":"Tümü");
+            for(Map.Entry<Uri,FrameLayout> entry:tiles.entrySet()){
+                boolean checked=selectedMedia.contains(entry.getKey());TextView mark=marks.get(entry.getKey());
+                mark.setVisibility(selectionMode?View.VISIBLE:View.GONE);mark.setText(checked?"✓":"○");mark.setBackground(bg(checked?0xff3978cf:0xaa161616,18));
+                entry.getValue().setSelected(checked);
+            }
+        };
+        select.setOnClickListener(v->{if(deleting)return;selectionMode=!selectionMode;selectedMedia.clear();refresh.run();});
+        all.setOnClickListener(v->{if(deleting)return;if(selectedMedia.size()==galleryItems.size())selectedMedia.clear();else for(Media m:galleryItems)selectedMedia.add(m.uri);refresh.run();});
+        remove.setOnClickListener(v->confirmDelete(new ArrayList<>(selectedMedia)));refresh.run();
         ScrollView scroll=new ScrollView(this);LinearLayout grid=column();scroll.addView(grid);page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        TextView empty=text("Yükleniyor…",15);add(grid,empty);
-        List<Media> saved=new ArrayList<>(recentMedia.values());
+        add(grid,text("Yükleniyor…",15));List<Media> saved=new ArrayList<>(recentMedia.values());
         io.execute(()->{
             List<Media> items=queryMedia(saved);
             main.execute(()->{
                 if(gen!=galleryGeneration||cameraScreen||isFinishing())return;
                 grid.removeAllViews();galleryItems=new ArrayList<>(items);
-                if(items.isEmpty()){add(grid,text("Henüz medya yok. Kamera ile çek veya Video seç.",16));return;}
+                if(items.isEmpty()){add(grid,text("Henüz medya yok. Kamera ile çek veya Video seç.",16));refresh.run();return;}
                 LinearLayout line=null;
                 for(int i=0;i<items.size();i++){
-                    Media m=items.get(i);
-                    if(i%3==0){line=row();add(grid,line);}
+                    Media m=items.get(i);if(i%3==0){line=row();add(grid,line);}
                     FrameLayout tile=new FrameLayout(this);tile.setBackground(bg(GRAY,10));tile.setClipToOutline(true);
-                    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(122),1);lp.setMargins(dp(3),dp(3),dp(3),dp(3));line.addView(tile,lp);if(i<12){tile.setAlpha(0f);tile.setTranslationY(dp(8));tile.animate().alpha(1f).translationY(0f).setStartDelay(i*18L).setDuration(230).start();}
+                    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(122),1);lp.setMargins(dp(3),dp(3),dp(3),dp(3));line.addView(tile,lp);
                     ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.CENTER_CROP);tile.addView(image,new FrameLayout.LayoutParams(-1,-1));
-                    View tag=new MediaGlyph(m.video);tag.setBackground(bg(0xaa000000,12));FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(dp(32),dp(32),Gravity.BOTTOM|Gravity.RIGHT);tile.addView(tag,tp);
-                    tile.setContentDescription(m.name);pressMotion(tile);tile.setOnClickListener(v->{if(m.video)openEditor(m.uri);else openPhoto(m.uri);});
+                    View tag=new MediaGlyph(m.video);tag.setBackground(bg(0xaa000000,12));tile.addView(tag,new FrameLayout.LayoutParams(dp(32),dp(32),Gravity.BOTTOM|Gravity.RIGHT));
+                    TextView mark=text("○",20);FrameLayout.LayoutParams mp=new FrameLayout.LayoutParams(dp(34),dp(34),Gravity.TOP|Gravity.RIGHT);mp.setMargins(0,dp(5),dp(5),0);tile.addView(mark,mp);tiles.put(m.uri,tile);marks.put(m.uri,mark);
+                    tile.setContentDescription(m.name);pressMotion(tile);
+                    Runnable toggle=()->{if(!selectedMedia.add(m.uri))selectedMedia.remove(m.uri);refresh.run();};
+                    tile.setOnClickListener(v->{if(deleting)return;if(selectionMode)toggle.run();else if(m.video)openEditor(m.uri);else openPhoto(m.uri);});
+                    tile.setOnLongClickListener(v->{if(!deleting){selectionMode=true;selectedMedia.add(m.uri);refresh.run();}return true;});
                     io.execute(()->{if(gen!=galleryGeneration)return;try{android.graphics.Bitmap bitmap=getContentResolver().loadThumbnail(m.uri,new Size(320,320),null);main.execute(()->{if(gen==galleryGeneration)image.setImageBitmap(bitmap);});}catch(Exception ignored){}});
                 }
+                if(items.size()%3!=0)for(int i=items.size()%3;i<3;i++){View spacer=new View(this);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(122),1);lp.setMargins(dp(3),dp(3),dp(3),dp(3));line.addView(spacer,lp);}
+                refresh.run();
             });
         });
         if(first&&!hasGalleryAccess()&&!getPreferences(0).getBoolean("galleryAsked",false)){getPreferences(0).edit().putBoolean("galleryAsked",true).apply();askGallery();}
     }
+    void confirmDelete(List<Uri> uris){
+        if(deleting||exporting||uris.isEmpty())return;
+        if(Build.VERSION.SDK_INT>=30){
+            deleting=true;pendingDeletes.clear();pendingDeletes.addAll(new LinkedHashSet<>(uris));
+            try{android.app.PendingIntent request=MediaStore.createDeleteRequest(getContentResolver(),pendingDeletes);deletePermission.launch(new androidx.activity.result.IntentSenderRequest.Builder(request.getIntentSender()).build());}
+            catch(Exception e){deleting=false;pendingDeletes.clear();toast("Silme isteği başlatılamadı.");}
+        }else customDialog("Medya sil",uris.size()+" dosya cihazdan kalıcı olarak silinecek.",null,"İptal",null,"Sil",()->{
+            deleting=true;deletedCount=0;legacyDeletes.clear();legacyDeletes.addAll(new LinkedHashSet<>(uris));continueLegacyDelete();
+        });
+    }
+    void continueLegacyDelete(){
+        while(!legacyDeletes.isEmpty()){
+            Uri u=legacyDeletes.removeFirst();
+            try{if(getContentResolver().delete(u,null,null)>0){recentMedia.remove(u);deletedCount++;}}
+            catch(android.app.RecoverableSecurityException e){
+                legacyPending=u;try{deletePermission.launch(new androidx.activity.result.IntentSenderRequest.Builder(e.getUserAction().getActionIntent().getIntentSender()).build());return;}catch(Exception ignored){legacyPending=null;}
+            }catch(Exception ignored){}
+        }
+        finishDelete(deletedCount);
+    }
+    void onDeleteResult(boolean approved){
+        if(!deleting)return;
+        if(Build.VERSION.SDK_INT>=30){
+            int n=approved?pendingDeletes.size():0;if(approved)for(Uri u:pendingDeletes)recentMedia.remove(u);pendingDeletes.clear();finishDelete(n);
+        }else{
+            Uri u=legacyPending;legacyPending=null;if(approved&&u!=null)try{if(getContentResolver().delete(u,null,null)>0){recentMedia.remove(u);deletedCount++;}}catch(Exception ignored){}
+            continueLegacyDelete();
+        }
+    }
+    void finishDelete(int n){deleting=false;persistRecent();toast(n>0?n+" dosya silindi.":"Dosya silinmedi.");if(n>0||screen==1)showGallery(false);}
+    @Override protected void onSaveInstanceState(Bundle out){
+        super.onSaveInstanceState(out);out.putBoolean("deleting",deleting);if(deleting){ArrayList<String> pending=new ArrayList<>(),legacy=new ArrayList<>();for(Uri u:pendingDeletes)pending.add(u.toString());for(Uri u:legacyDeletes)legacy.add(u.toString());out.putStringArrayList("pendingDeletes",pending);out.putStringArrayList("legacyDeletes",legacy);out.putString("legacyPending",legacyPending==null?null:legacyPending.toString());out.putInt("deletedCount",deletedCount);}
+    }
     void openPhoto(Uri u){
-        closeStudio();++galleryGeneration;stopCamera();screen=2;base(false);photoMoving=false;photoIndex=-1;
+        closeStudio();++galleryGeneration;stopCamera();screen=2;base(false);photoMoving=false;photoIndex=-1;photoScale=1f;photoX=photoY=0f;
         for(int i=0;i<galleryItems.size();i++)if(galleryItems.get(i).uri.equals(u)){photoIndex=i;break;}
         if(photoIndex<0){galleryItems=new ArrayList<>(Collections.singletonList(new Media(u,"Fotoğraf",false,0)));photoIndex=0;}
         photoStage=new FrameLayout(this);root.addView(photoStage,new FrameLayout.LayoutParams(-1,-1));
         photoImage=makePhoto(galleryItems.get(photoIndex).uri);photoStage.addView(photoImage,new FrameLayout.LayoutParams(-1,-1));
         photoCount=text("",13);FrameLayout.LayoutParams counter=new FrameLayout.LayoutParams(-2,dp(40),Gravity.TOP|Gravity.CENTER_HORIZONTAL);photoCount.setBackground(bg(0xaa161616,20));photoCount.setPadding(dp(12),0,dp(12),0);photoStage.addView(photoCount,counter);
         updatePhotoCount();place(root,button("‹",()->showGallery(false)),Gravity.TOP|Gravity.LEFT,12,8);
+        LinearLayout footer=row();cell(footer,button("Kırp",()->{if(!photoMoving&&!deleting)openPhotoCrop(galleryItems.get(photoIndex).uri);}));cell(footer,button("Sil",()->{if(!photoMoving)confirmDelete(Collections.singletonList(galleryItems.get(photoIndex).uri));}));
+        FrameLayout.LayoutParams fp=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);fp.setMargins(dp(12),0,dp(12),dp(12));root.addView(footer,fp);
+        ScaleGestureDetector pinch=new ScaleGestureDetector(this,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
+            @Override public boolean onScale(ScaleGestureDetector d){if(!photoMoving)zoomPhoto(photoScale*d.getScaleFactor(),d.getFocusX(),d.getFocusY());return true;}
+        });
+        GestureDetector taps=new GestureDetector(this,new GestureDetector.SimpleOnGestureListener(){
+            @Override public boolean onDown(MotionEvent e){return true;}
+            @Override public boolean onDoubleTap(MotionEvent e){if(!photoMoving)zoomPhoto(photoScale>1.01f?1f:2.5f,e.getX(),e.getY());return true;}
+        });
         photoStage.setOnTouchListener(new View.OnTouchListener(){
-            float downX,downY;boolean horizontal;
-            public boolean onTouch(View v,android.view.MotionEvent e){
+            float downX,downY,lastX,lastY;boolean horizontal,multi;
+            public boolean onTouch(View v,MotionEvent e){
+                pinch.onTouchEvent(e);taps.onTouchEvent(e);
                 switch(e.getActionMasked()){
-                    case MotionEvent.ACTION_DOWN:downX=e.getX();downY=e.getY();horizontal=false;return true;
-                    case MotionEvent.ACTION_MOVE:if(photoMoving)return true;float dx=e.getX()-downX;if(Math.abs(dx)>dp(10)&&Math.abs(dx)>Math.abs(e.getY()-downY))horizontal=true;if(horizontal)photoImage.setTranslationX(dx*.85f);return true;
-                    case MotionEvent.ACTION_UP:if(!photoMoving&&horizontal&&Math.abs(e.getX()-downX)>dp(45))slidePhoto(e.getX()<downX?1:-1);else if(!photoMoving)photoImage.animate().translationX(0).setDuration(180).start();return true;
-                    case MotionEvent.ACTION_CANCEL:if(!photoMoving)photoImage.animate().translationX(0).setDuration(180).start();return true;
+                    case MotionEvent.ACTION_DOWN:downX=lastX=e.getX();downY=lastY=e.getY();horizontal=false;multi=false;return true;
+                    case MotionEvent.ACTION_POINTER_DOWN:multi=true;horizontal=false;if(!photoMoving)applyPhotoTransform();return true;
+                    case MotionEvent.ACTION_POINTER_UP:multi=true;return true;
+                    case MotionEvent.ACTION_MOVE:
+                        if(photoMoving||multi||pinch.isInProgress())return true;
+                        float x=e.getX(),y=e.getY();if(photoScale>1.01f){photoX+=x-lastX;photoY+=y-lastY;applyPhotoTransform();}
+                        else{float dx=x-downX;if(Math.abs(dx)>dp(10)&&Math.abs(dx)>Math.abs(y-downY))horizontal=true;if(horizontal)photoImage.setTranslationX(dx*.85f);}
+                        lastX=x;lastY=y;return true;
+                    case MotionEvent.ACTION_UP:
+                        if(!photoMoving&&photoScale<=1.01f&&!multi&&horizontal&&Math.abs(e.getX()-downX)>dp(45))slidePhoto(e.getX()<downX?1:-1);
+                        else if(!photoMoving)applyPhotoTransform();return true;
+                    case MotionEvent.ACTION_CANCEL:if(!photoMoving)applyPhotoTransform();return true;
                 }return true;
             }
         });
     }
+    void zoomPhoto(float next,float x,float y){
+        next=Math.max(1f,Math.min(5f,next));float factor=next/photoScale;
+        float cx=x-photoStage.getWidth()/2f,cy=y-photoStage.getHeight()/2f;
+        photoX=cx-(cx-photoX)*factor;photoY=cy-(cy-photoY)*factor;photoScale=next;applyPhotoTransform();
+    }
+    void applyPhotoTransform(){
+        if(photoImage==null)return;float w=photoStage.getWidth(),h=photoStage.getHeight(),iw=w,ih=h;
+        android.graphics.drawable.Drawable d=photoImage.getDrawable();if(d!=null&&d.getIntrinsicWidth()>0&&d.getIntrinsicHeight()>0){float fit=Math.min(w/d.getIntrinsicWidth(),h/d.getIntrinsicHeight());iw=d.getIntrinsicWidth()*fit;ih=d.getIntrinsicHeight()*fit;}
+        float mx=Math.max(0,(iw*photoScale-w)/2),my=Math.max(0,(ih*photoScale-h)/2);
+        photoX=Math.max(-mx,Math.min(mx,photoX));photoY=Math.max(-my,Math.min(my,photoY));photoImage.animate().cancel();photoImage.setScaleX(photoScale);photoImage.setScaleY(photoScale);photoImage.setTranslationX(photoX);photoImage.setTranslationY(photoY);
+    }
+    void openPhotoCrop(Uri u){if(exporting)return;++galleryGeneration;screen=4;base(false);new PhotoCropEditor(this,u).build(root);}
     ImageView makePhoto(Uri uri){
         ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
         photoIo.execute(()->{try{android.graphics.Bitmap bm=android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(getContentResolver(),uri),(decoder,info,source)->{int w=info.getSize().getWidth(),h=info.getSize().getHeight();float scale=Math.min(1f,2048f/Math.max(w,h));decoder.setTargetSize(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)));});main.execute(()->{if(screen==2)image.setImageBitmap(bm);});}catch(Exception ignored){}});
@@ -300,7 +396,7 @@ public class MainActivity extends ComponentActivity {
     void slidePhoto(int direction){
         int next=photoIndex+direction;while(next>=0&&next<galleryItems.size()&&galleryItems.get(next).video)next+=direction;
         if(next<0||next>=galleryItems.size()){photoImage.animate().translationX(0).setDuration(200).start();return;}
-        photoMoving=true;ImageView old=photoImage, incoming=makePhoto(galleryItems.get(next).uri);FrameLayout stage=photoStage;float width=Math.max(stage.getWidth(),dp(300));
+        photoScale=1f;photoX=photoY=0f;photoMoving=true;ImageView old=photoImage, incoming=makePhoto(galleryItems.get(next).uri);FrameLayout stage=photoStage;float width=Math.max(stage.getWidth(),dp(300));
         incoming.setTranslationX(direction*width);stage.addView(incoming,0,new FrameLayout.LayoutParams(-1,-1));photoIndex=next;photoImage=incoming;updatePhotoCount();
         old.animate().translationX(-direction*width).alpha(.6f).setDuration(240).withEndAction(()->stage.removeView(old)).start();
         incoming.animate().translationX(0).setDuration(240).setInterpolator(new android.view.animation.DecelerateInterpolator()).withEndAction(()->photoMoving=false).start();
@@ -927,10 +1023,14 @@ public class MainActivity extends ComponentActivity {
         if(exporting)return;closeStudio();++galleryGeneration;stopCamera();stopPlayer();screen=3;base(false);
         studio=new StudioEditor(this,u);studio.build(root);
     }
+    void exportSeparate(Uri uri,List<Segment> pieces,List<androidx.media3.common.Effect> effects,boolean mute,int height){
+        if(exporting||pieces.isEmpty())return;splitExports.clear();splitExports.addAll(pieces);splitTotal=pieces.size();splitSaved=0;export(uri,Collections.singletonList(splitExports.removeFirst()),effects,mute,height);
+    }
+    void clearSplit(){splitExports.clear();splitTotal=splitSaved=0;}
     void export(Uri uri,List<Segment> pieces,List<androidx.media3.common.Effect> effects,boolean mute,int height){
         if(exporting)return;exporting=true;
         ProgressBar progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setMax(100);progress.setProgressTintList(ColorStateList.valueOf(WHITE));
-        android.app.Dialog dialog=customDialog("Video dışa aktarılıyor",null,progress,"İptal",()->{if(transformer!=null)transformer.cancel();transformer=null;exporting=false;if(exportFile!=null)exportFile.delete();},null,null);dialog.setCancelable(false);
+        android.app.Dialog dialog=customDialog("Video dışa aktarılıyor",null,progress,"İptal",()->{if(transformer!=null)transformer.cancel();transformer=null;exporting=false;clearSplit();if(exportFile!=null)exportFile.delete();},null,null);dialog.setCancelable(false);
         try{
             exportFile=new File(getCacheDir(),"export_"+System.currentTimeMillis()+".mp4");final File file=exportFile;
             List<EditedMediaItem> items=new ArrayList<>();
@@ -946,14 +1046,14 @@ public class MainActivity extends ComponentActivity {
                             try(InputStream in=new FileInputStream(file);OutputStream os=getContentResolver().openOutputStream(out)){if(os==null)throw new IOException("output");byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)os.write(buf,0,n);}
                             ContentValues done=new ContentValues();done.put(MediaStore.MediaColumns.IS_PENDING,0);getContentResolver().update(out,done,null,null);ok=true;
                         }catch(Exception e){if(out!=null)getContentResolver().delete(out,null,null);}finally{file.delete();}
-                        boolean success=ok;Uri savedUri=out;main.execute(()->{exporting=false;dialog.dismiss();if(success)rememberMedia(savedUri,true);toast(success?"Kırpılan video galeriye kaydedildi.":"Dışa aktarma başarısız.");if(success&&!isFinishing())showGallery(false);});
+                        boolean success=ok;Uri savedUri=out;main.execute(()->{exporting=false;dialog.dismiss();if(success)rememberMedia(savedUri,true);if(splitTotal>0){if(success)splitSaved++;if(success&&!splitExports.isEmpty()&&!isFinishing()){export(uri,Collections.singletonList(splitExports.removeFirst()),effects,mute,height);return;}toast(splitSaved+" / "+splitTotal+" video kopyası kaydedildi.");clearSplit();}else toast(success?"Video kopyası galeriye kaydedildi.":"Dışa aktarma başarısız.");if(success&&!isFinishing())showGallery(false);});
                     });
                 }
-                @Override public void onError(Composition c,ExportResult r,ExportException e){transformer=null;exporting=false;file.delete();dialog.dismiss();toast("Dışa aktarma hatası: "+e.getErrorCodeName());}
+                @Override public void onError(Composition c,ExportResult r,ExportException e){transformer=null;exporting=false;clearSplit();file.delete();dialog.dismiss();toast("Dışa aktarma hatası: "+e.getErrorCodeName());}
             }).build();transformer.start(composition,file.getAbsolutePath());final Transformer active=transformer;handler.post(new Runnable(){public void run(){if(transformer!=active||!exporting)return;ProgressHolder p=new ProgressHolder();int state=active.getProgress(p);if(state==Transformer.PROGRESS_STATE_AVAILABLE)progress.setProgress(p.progress);handler.postDelayed(this,250);}});
-        }catch(Exception e){exporting=false;dialog.dismiss();toast("Dışa aktarma başlatılamadı: "+e.getMessage());}
+        }catch(Exception e){exporting=false;clearSplit();dialog.dismiss();toast("Dışa aktarma başlatılamadı: "+e.getMessage());}
     }
-    @Override public void onBackPressed(){if(exporting)return;if(cameraScreen&&locked()){capture();return;}if(screen==3||screen==2){showGallery(false);return;}if(screen==1){requestCamera();return;}if(cameraScreen&&minimal){minimal=false;updateControls();return;}if(cameraScreen&&expanded){expanded=false;updateControls();return;}super.onBackPressed();}
+    @Override public void onBackPressed(){if(exporting||deleting)return;if(screen==4){openPhoto(galleryItems.get(photoIndex).uri);return;}if(screen==1&&selectionMode){showGallery(false);return;}if(cameraScreen&&locked()){capture();return;}if(screen==3||screen==2){showGallery(false);return;}if(screen==1){requestCamera();return;}if(cameraScreen&&minimal){minimal=false;updateControls();return;}if(cameraScreen&&expanded){expanded=false;updateControls();return;}super.onBackPressed();}
     @Override protected void onResume(){super.onResume();if(updater!=null)updater.onResume();}
     @Override protected void onStop(){super.onStop();if(cameraScreen){desiredTorch=false;disableTorchHardware();if(recording!=null){finalizing=true;recording.stop();recording=null;}counting=false;++countdownToken;updateControls();}if(player!=null)player.pause();if(studio!=null)studio.pause();}
     @Override protected void onDestroy(){if(updater!=null)updater.close();closeStudio();stopCamera();stopPlayer();if(transformer!=null)transformer.cancel();try{manager.unregisterTorchCallback(torchCallback);}catch(Exception ignored){}io.shutdown();photoIo.shutdownNow();super.onDestroy();}
