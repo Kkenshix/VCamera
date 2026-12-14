@@ -39,7 +39,7 @@ final class StudioEditor {
     void build(FrameLayout root){
         page=a.column();page.setPadding(dp(12),dp(6),dp(12),dp(8));root.addView(page,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout head=a.row();head.addView(a.button("‹",()->a.showGallery(false)));TextView title=a.text("Studio",22);title.setTypeface(null,Typeface.BOLD);
-        head.addView(title,new LinearLayout.LayoutParams(0,dp(48),1));head.addView(a.button("Dışa aktar",this::export));a.add(page,head);
+        head.addView(title,new LinearLayout.LayoutParams(0,dp(48),1));head.addView(a.button("Kopya kaydet",this::export));a.add(page,head);
         player=new ExoPlayer.Builder(a).build();playerView=new PlayerView(a);playerView.setUseController(false);playerView.setPlayer(player);page.addView(playerView,new LinearLayout.LayoutParams(-1,0,1));
         player.setMediaItem(MediaItem.fromUri(source));player.addListener(new Player.Listener(){
             @Override public void onPlaybackStateChanged(int state){if(state==Player.STATE_READY&&duration==0){long d=player.getDuration();if(d>0){duration=d;end=d;update();loadFrames();}}}
@@ -70,16 +70,17 @@ final class StudioEditor {
     void snapshot(){ArrayList<MainActivity.Segment> copy=new ArrayList<>();for(MainActivity.Segment c:clips)copy.add(new MainActivity.Segment(c.start,c.end));undo.push(copy);if(undo.size()>30)undo.removeLast();}
     void undo(){if(undo.isEmpty()){a.toast("Geri alınacak parça işlemi yok.");return;}clips.clear();clips.addAll(undo.pop());renderClips();}
     void addClip(){if(end<=start||duration<=0)return;snapshot();clips.add(new MainActivity.Segment(start,end));renderClips();}
-    void split(){if(position<=start||position>=end){a.toast("Oynatma çizgisini kesilecek noktaya getir.");return;}snapshot();clips.add(new MainActivity.Segment(start,position));clips.add(new MainActivity.Segment(position,end));renderClips();}
+    void split(){if(position<=start||position>=end){a.toast("Oynatma çizgisini kesilecek noktaya getir.");return;}snapshot();int index=-1;for(int i=0;i<clips.size();i++){MainActivity.Segment c=clips.get(i);if(c.start==start&&c.end==end){index=i;break;}}if(index>=0)clips.remove(index);else index=clips.size();clips.add(index,new MainActivity.Segment(start,position));clips.add(index+1,new MainActivity.Segment(position,end));start=position;renderClips();update();}
     void renderClips(){
         clipRow.removeAllViews();if(clips.isEmpty()){clipRow.addView(a.text("Parça ekle veya Böl ile seçimi projeye ekle",12));return;}
         for(int i=0;i<clips.size();i++){final int index=i;MainActivity.Segment c=clips.get(i);TextView b=a.button((i+1)+" · "+MainActivity.format(c.end-c.start),()->clipMenu(index));b.setTextSize(12);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(43));lp.setMargins(0,0,dp(5),0);clipRow.addView(b,lp);}
     }
     void clipMenu(int i){
         if(i>=clips.size())return;
-        a.choose("Parça "+(i+1),new String[]{"Seç ve önizle","Sola taşı","Sağa taşı","Çoğalt","Sil"},-1,k->{
+        a.choose("Parça "+(i+1),new String[]{"Seç ve önizle","Sola taşı","Sağa taşı","Çoğalt","Sil","Kopya olarak kaydet"},-1,k->{
             if(i>=clips.size())return;MainActivity.Segment c=clips.get(i);
             if(k==0){start=c.start;end=c.end;player.pause();seek(start);return;}
+            if(k==5){pause();a.export(source,Collections.singletonList(new MainActivity.Segment(c.start,c.end)),effects(true),mute,height);return;}
             if((k==1&&i==0)||(k==2&&i==clips.size()-1))return;snapshot();
             if(k==1)Collections.swap(clips,i,i-1);if(k==2)Collections.swap(clips,i,i+1);if(k==3)clips.add(i+1,new MainActivity.Segment(c.start,c.end));if(k==4)clips.remove(i);renderClips();
         });
@@ -98,7 +99,7 @@ final class StudioEditor {
         for(int i=0;i<2;i++){final int kind=i;TextView label=a.text(i==0?"Parlaklık":"Kontrast",14);a.add(panel,label);SeekBar bar=new SeekBar(a);bar.setMax(200);bar.setProgress(100+Math.round(100*(i==0?brightness:contrast)));a.add(panel,bar);bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar b,int p,boolean from){if(from){float value=(p-100)/100f;if(kind==0)brightness=value;else contrast=value;}}public void onStartTrackingTouch(SeekBar b){}public void onStopTrackingTouch(SeekBar b){applyEffects();}});}
         a.customDialog("Renk düzenle",null,panel,"Sıfırla",()->{brightness=contrast=0;applyEffects();},"Tamam",this::applyEffects);
     }
-    void export(){if(duration<=0)return;ArrayList<MainActivity.Segment> out=new ArrayList<>();for(MainActivity.Segment c:clips)out.add(new MainActivity.Segment(c.start,c.end));if(out.isEmpty()&&end>start)out.add(new MainActivity.Segment(start,end));if(out.isEmpty())return;pause();a.export(source,out,effects(true),mute,height);}
+    void export(){if(duration<=0||end<=start)return;pause();ArrayList<MainActivity.Segment> out=new ArrayList<>();for(MainActivity.Segment c:clips)out.add(new MainActivity.Segment(c.start,c.end));if(out.isEmpty()){a.export(source,Collections.singletonList(new MainActivity.Segment(start,end)),effects(true),mute,height);return;}a.choose("Kopya olarak kaydet",new String[]{"Seçili aralığı kaydet","Parçaları birleştir","Her parçayı ayrı video olarak kaydet"},-1,k->{if(k==0)a.export(source,Collections.singletonList(new MainActivity.Segment(start,end)),effects(true),mute,height);if(k==1)a.export(source,out,effects(true),mute,height);if(k==2)a.exportSeparate(source,out,effects(true),mute,height);});}
     void loadFrames(){
         final long d=duration;thumbnails.execute(()->{MediaMetadataRetriever r=new MediaMetadataRetriever();ArrayList<Bitmap> got=new ArrayList<>();try{r.setDataSource(a,source);for(int i=0;i<10&&!released;i++){Bitmap b=r.getScaledFrameAtTime((long)((i+.5)*d/10)*1000,MediaMetadataRetriever.OPTION_CLOSEST_SYNC,128,96);if(b!=null)got.add(b);}}catch(Exception ignored){}finally{try{r.release();}catch(Exception ignored){}}handler.post(()->{if(released){for(Bitmap b:got)b.recycle();return;}frames.addAll(got);timeline.invalidate();});});
     }
