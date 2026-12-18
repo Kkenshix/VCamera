@@ -67,6 +67,7 @@ public class MainActivity extends ComponentActivity {
     // 0 = performance, 1 = balanced, 2 = night. Settings are retained across launches.
     int performanceProfile=1;
     boolean hdrRequested=false, physicalInterop=false;
+    boolean mirrorFrontPhotos=true;
     String physicalInteropKey="";
     static final String[] PROFILE_NAMES={"Performans","Dengeli","Gece"};
     Preview activePreview;
@@ -121,6 +122,7 @@ public class MainActivity extends ComponentActivity {
         performanceProfile=Math.max(0,Math.min(2,settings.getInt("profile",1)));
         fps=settings.getInt("fps",30);if(fps!=24&&fps!=30&&fps!=60)fps=30;
         quality=Math.max(0,Math.min(2,settings.getInt("quality",1)));hdrRequested=settings.getBoolean("hdr",false);
+        mirrorFrontPhotos=settings.getBoolean("mirrorFrontPhotos",true);
         findLed(); restoreRecent(); updater=new UpdateManager(this);
         if(state!=null&&state.getBoolean("deleting")){deleting=true;ArrayList<String> pending=state.getStringArrayList("pendingDeletes");if(pending!=null)for(String u:pending)pendingDeletes.add(Uri.parse(u));ArrayList<String> legacy=state.getStringArrayList("legacyDeletes");if(legacy!=null)for(String u:legacy)legacyDeletes.add(Uri.parse(u));String lp=state.getString("legacyPending");legacyPending=lp==null?null:Uri.parse(lp);deletedCount=state.getInt("deletedCount");showGallery(false);}else requestCamera();
     }
@@ -935,6 +937,7 @@ public class MainActivity extends ComponentActivity {
         add(panel,button("Çözünürlük · "+new String[]{"720p","1080p","4K"}[quality],()->{d.dismiss();choose("Çözünürlük",new String[]{"720p","1080p","4K"},quality,i->{quality=i;savePerformanceSettings();rebind();});}));
         add(panel,button("FPS · "+fps,()->{d.dismiss();choose("Kare hızı",new String[]{"24","30","60"},fps==24?0:fps==60?2:1,i->{fps=new int[]{24,30,60}[i];savePerformanceSettings();rebind();});}));
         add(panel,button("Sabitleme · "+(stabilize?"Açık":"Kapalı"),()->{d.dismiss();stabilize=!stabilize;rebind();}));
+        add(panel,button("Ön kamera ayna efekti · "+(mirrorFrontPhotos?"Açık":"Kapalı"),()->{d.dismiss();choose("Ön kamera ayna efekti",new String[]{"Açık · önizleme ile aynı","Kapalı · aynasız fotoğraf"},mirrorFrontPhotos?0:1,i->{mirrorFrontPhotos=i==0;getSharedPreferences("camera-performance",MODE_PRIVATE).edit().putBoolean("mirrorFrontPhotos",mirrorFrontPhotos).apply();settings();});}));
         add(panel,button("Ön kamera flaş uyumluluğu · "+(frontFlashCompatibility?"Açık":"Kapalı"),()->{d.dismiss();frontFlashCompatibility=!frontFlashCompatibility;forceConcurrent=false;if(front)rebind();}));
         add(panel,button("Mikrofon · "+(sound?"Açık":"Kapalı"),()->{d.dismiss();sound=!sound;}));
         add(panel,button("Çekim oranı · "+ratio,()->{d.dismiss();chooseRatio();}));
@@ -996,7 +999,10 @@ public class MainActivity extends ComponentActivity {
         if(!cameraScreen||camera==null)return;
         if(!movie&&photo!=null){
             View blink=new View(this);blink.setBackgroundColor(WHITE);blink.setAlpha(.35f);previewFrame.addView(blink,new FrameLayout.LayoutParams(-1,-1));blink.animate().alpha(0f).setDuration(180).withEndAction(()->{if(blink.getParent() instanceof ViewGroup)((ViewGroup)blink.getParent()).removeView(blink);}).start();
-            busy=true;ImageCapture.OutputFileOptions opts=new ImageCapture.OutputFileOptions.Builder(getContentResolver(),MediaStore.Images.Media.EXTERNAL_CONTENT_URI,mediaValues(false,"VC_")).build();
+            busy=true;
+            ImageCapture.Metadata metadata=new ImageCapture.Metadata();
+            metadata.setReversedHorizontal(front&&mirrorFrontPhotos);
+            ImageCapture.OutputFileOptions opts=new ImageCapture.OutputFileOptions.Builder(getContentResolver(),MediaStore.Images.Media.EXTERNAL_CONTENT_URI,mediaValues(false,"VC_")).setMetadata(metadata).build();
             photo.takePicture(opts,main,new ImageCapture.OnImageSavedCallback(){public void onImageSaved(ImageCapture.OutputFileResults r){busy=false;rememberMedia(r.getSavedUri(),false);toast("Fotoğraf galeriye kaydedildi.");}public void onError(ImageCaptureException e){busy=false;toast("Fotoğraf kaydedilemedi.");}});
         }else if(movie&&video!=null){
             try{
